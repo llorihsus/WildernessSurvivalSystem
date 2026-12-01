@@ -1,0 +1,12 @@
+Sara Downing - CS 3310 - 11/30/2026
+WRITEUP
+
+The optimal costs are calculated using a bottom-up dynamic programming formula. It loops through the shortest trips first, then moves
+to the longer ones, so that the smaller answers are already calculated and stored when needed by bigger ones. The program calculates the
+optimal cost between posts by determining if it is a lower cost to go straight through or swap canoes, and using smaller calculations with
+less difference between i and j to compute larger calculations. 
+
+The runtime of this algorithm is O(n^3). It fills an n x n matrix of values (optimalCost), and to do so has to calculate values for each
+entry. Calculating optimalCost[i][j] makes comparisons between the direct (or one canoe only) cost and the cost of every possible swap, 
+which makes the runtime O(n^3). Although the formula uses dynamic programming, this part of the code still dominates the runtime of the 
+program.
