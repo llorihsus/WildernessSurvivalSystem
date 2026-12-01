@@ -1,6 +1,7 @@
 from brain import Brain
 from vision import Vision
 from item import Item, Food, Water, Gold
+from trader import Trader
 
 class Player:
     def __init__(self, max_strength: int, max_water: int, max_food: int, brain: Brain, vision_scope: Vision):
@@ -126,17 +127,20 @@ class Player:
     def collect_item(self, item: Item):
         self.__inventory.append(item)
 
-    def initiate_trade(self, item: Item):
-        return None
-    
-    def accept_trade(self):
-        return None
+    # presents an offer to a trader and returns the trader's response
+    def initiate_trade(self, trader: Trader, offer: TradeOffer):
+        return trader.trade(self, offer)
 
-    def reject_trade(self):
-        return None
+    # accepts the traders most recent counter offer
+    def accept_trade(self, trader: Trader):
+        return trader.acceptCounterOffer(self)
+
+    # walks away from the trade without making a deal
+    def reject_trade(self, trader: Trader):
+        return trader.walkAway()
 
     def get_curr_location(self):
-        return None
+        return (self.curr_x, self.curr_y)
 
 
     
