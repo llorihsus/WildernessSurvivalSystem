@@ -394,7 +394,7 @@ class KeenEyedVision(Vision):
 
     def __init__(self, game_map: GameMap, player: Player):
         self.visible_offsets = {
-            (0, -1), (1, -1)            # shape is similar to diagram provided in lecture 15 slides
+            (0, -1), (1, -1),            # shape is similar to diagram provided in lecture 15 slides
             (0, 0), (1, 0), (2, 0),
             (0, 1), (1, 1)
         }
@@ -408,7 +408,7 @@ class FarSightVision(Vision):
 
     def __init__(self, game_map: GameMap, player: Player):
         self.visible_offsets = {
-            (0, -2), (1, -2)            # shape is similar to diagram provided in lecture 15 slides
+            (0, -2), (1, -2),            # shape is similar to diagram provided in lecture 15 slides
             (0, -1), (1, -1), (2, -1),
             (0, 0), (1, 0), (2, 0),
             (0, 1), (1, 1), (2, 1),
