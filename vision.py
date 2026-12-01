@@ -1,9 +1,9 @@
 from __future__ import annotations
+import heapq
 from typing import TYPE_CHECKING
 
-from path import Path
+from path import Path, Move
 from item import Food, Water, Gold
-from trader import Trader
 
 # Only used in type hints, so they are skipped at runtime to avoid a circular import
 if TYPE_CHECKING:
@@ -11,8 +11,17 @@ if TYPE_CHECKING:
     from player import Player
     from terrain import Terrain
 
+def _has_item(terrain: Terrain, item_type: type) -> bool:
+    return any(
+        isinstance(resource, item_type) for resource in terrain.resources()
+    )
+
+def _has_trader(terrain: Terrain) -> bool:
+    return terrain.trader() is not None
+
 class Vision:
     neighboring_squares: tuple[int, int, int]               # number of squares visible to the [north, south, east]
+    visible_offsets: set[tuple[int, int]] = set()           # set of offsets from player that are visible
     vision_path: Path                                       # a certain path from visible vision per brain's request (closest_food, closest_water, etc.)
     player_pos: tuple[int, int]                             # current position of player (x, y)
     vision_map: GameMap                                     # map stored for vision
@@ -25,12 +34,11 @@ class Vision:
         self.vision_map = game_map
         self.vision = []
         self.has_items = []
-        self.vision_path = Path(0, 0, 0, 0)
+        self.vision_path = Path()
 
-        self.update_vision(self.player_pos[0], self.player_pos[1])
+        self.update_vision(*self.player_pos)
 
-
-    def update_vision(self, curr_x: int, curr_y: int) -> list[list[Terrain]]:
+    def update_vision(self, curr_x: int, curr_y: int):
         """
         Rebuild the grid of terrain the player can currently see.
 
@@ -43,7 +51,7 @@ class Vision:
             curr_y: The player's row on the map.
 
         Returns:
-            The visible terrain as a list of rows, top row first.
+            No returns; stores the visible terrain in self.vision.
         """
         range_north, range_south, range_east = self.neighboring_squares
 
@@ -52,255 +60,358 @@ class Vision:
         bottom = min(curr_y + range_south, self.vision_map.height - 1)
         right = min(curr_x + range_east, self.vision_map.width - 1)
 
+        self.player_pos = (curr_x, curr_y)
+
         # Start fresh so squares from an earlier position don't pile up
         self.vision = []
         for y in range(top, bottom + 1):
-            col = [self.vision_map.get_terrain(x, y) for x in range(curr_x, right + 1)]
-            self.vision.append(col)
+            row = []
 
-        return self.vision
+            for x in range(curr_x, right + 1):
+                if self._can_see(x, y):
+                    row.append(self.vision_map.get_terrain(x, y))
+                else:
+                    # preserve the shape of the vision grid by adding a placeholder 
+                    # for squares that are out of view
+                    row.append(None)
+
+            self.vision.append(row)
+
+    def _can_see(self, x: int, y: int) -> bool:
+        """
+        Check if the coordinate (x, y) is inside the visible map window.   
+
+        Args:
+            x: The column of a certain cell in the map.
+            y: The row of a certain cell in the map.
+        
+        Return:
+            True if coordinate is visible.
+        """
+
+        player_x, player_y = self.player_pos
+        dx, dy = x - player_x, y - player_y
+
+        range_north, range_south, range_east = self.neighboring_squares
+
+        in_range = (
+            0 <= dx <= range_east
+            and
+            -range_north <= dy <= range_south
+        )
+
+        on_map = {
+            0 <= x < self.vision_map.width
+            and
+            0 <= y < self.vision_map.height
+        }
+
+        return in_range and (dx, dy) in self.visible_offsets and on_map
+
+    def _closest(self, is_target: callable[[Terrain], bool], rank: int = 0) -> Path:
+        """
+        Finds a target using uniform-cost search.
+
+        Targets are ranked by:
+            1. Fewest moves
+            2. Lowest total movement cost
+            3. Furthest east
+        
+        Rank = 0 returns the closest target, Rank = 1 returns the second-closest target
+        """
+
+        start = self.player_pos
+
+        # Maps each square to: number of moves, total movement cost
+        best: dict[
+            tuple[int, int],
+            tuple[int, int]
+        ] = {
+            start: (0, 0)
+        }
+
+        # Maps each square to: previous square (neighbor), move used to reach it
+        came_from: dict[
+            tuple[int, int],
+            tuple[tuple[int, int], Move]
+        ] = {}
+
+        # Priority queue entries contain: number of moves, total movement cost, -x, square
+        # -x means that larger x-values are preferred
+        frontier = [
+            (0, 0, -start[0], start)
+        ]
+
+        found = 0
+        while frontier:
+            moves, cost, _, square = heapq.heappop(frontier)
+
+            # ignore outdated queue entry
+            if (moves, cost) > best[square]:
+                continue
+
+            # do not count player's starting square as a target
+            if (square != start and is_target(self.vision_map.get_terrain(*square))):
+                if found == rank:
+                    return self._build_path(square, came_from)
+
+                found += 1
+
+            for move in Move:
+                dx, dy = move.value
+
+                next_square = (
+                    square[0] + dx,
+                    square[1] + dy
+                )
+
+                if not self._can_see(*next_square):
+                    continue
+
+                terrain = self.vision_map.get_terrain(*next_square)
+
+                new_priority = (moves + 1, cost + terrain.movement_cost())
+
+                # keep the route if cheaper than previous route
+                if (next_square not in best or new_priority < best[next_square]):
+                    best[next_square] = new_priority
+
+                    came_from[next_square] = (square, move)
+
+                    heapq.heappush(
+                        frontier, (
+                            new_priority[0],
+                            new_priority[1],
+                            -next_square[0],
+                            next_square
+                        )
+                    )
+
+        # no matching target was found
+        return Path()
+
+    def _build_path(self, goal: tuple[int, int], came_from: dict[tuple[int, int], tuple[tuple[int, int], Move]]) -> Path:
+        """
+        Convert search results into a Path.
+        """
+
+        steps: list[tuple[Move, tuple[int, int]]] = []
+        square = goal
+
+        # follow the path backward from the goal to the player
+        while square in came_from:
+            previous_square, move = came_from[square]
+
+            steps.append(
+                (move, square)
+            )
+
+            square = previous_square
+
+        result = Path()
+
+        # reverse the steps so player -> target
+        for move, (x, y), in reversed(steps):
+            terrain = self.vision_map.get_terrain(x, y)
+
+            result.add_step(
+                move,
+                terrain.movement_cost(),
+                terrain.water_cost(),
+                terrain.food_cost()
+            )
+
+        self.vision_path = result
+
+        return result
 
     def closest_food(self) -> Path:
-        has_food = []
-        for row_index, row in enumerate(self.vision):
-            for col_index, terrain in enumerate(row):
-                terrain_item = terrain.getItem()
+        """
+        Return a path to the closest visible food.
+        """
 
-                if isinstance(terrain_item, Food):
-                    food_distance = abs(self.player_pos[0] - row_index) + abs(self.player_pos[1] - col_index)
-                    has_food.append(((row_index, col_index), food_distance))
-
-        self.has_items = has_food
-
-        if not has_food:
-            print("No food seen in the vicinity.")
-            return self.vision_path
-
-        closest = min(has_food, key=lambda x: x[1])
-
-        food_x, food_y = closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            # max prevents movement direction from going negative
-            max(player_x - food_x, 0),          # move north (player position - row index of closest food)
-            max(food_x - player_x, 0),          # move south (row index of closest food - player position)
-            max(food_y - player_y, 0),          # move east (col index of closest food - player position)
-            max(player_y - food_y, 0)           # move west (player positon - col index of closest food)
+        self.vision_path = self._closest(
+            lambda terrain: _has_item(
+                terrain, Food
+            )
         )
 
         return self.vision_path
 
     def second_closest_food(self) -> Path:
-        self.closest_food()                             # updates has_items
+        """
+        Return a path to the second-closest visible food.
+        """
 
-        has_food = self.has_items.copy()
-
-        if len(has_food) < 2:
-            print("Food is only seen once (or not seen) in the vicinity")
-            return self.vision_path
-
-        closest = min(has_food, key=lambda x: x[1])
-        has_food.remove(closest)
-        second_closest = min(has_food, key=lambda x: x[1])
-
-        food_x, food_y = second_closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            max(player_x - food_x, 0),
-            max(food_x - player_x, 0),
-            max(food_y - player_y, 0),
-            max(player_y - food_y, 0)
+        self.vision_path = self._closest(
+            lambda terrain: _has_item(
+                terrain, Food
+            ),
+            rank=1           # means to get the second-closest path
         )
 
         return self.vision_path
 
     def closest_water(self) -> Path:
-        has_water = []
+        """
+        Return a path to the closest visible water.
+        """
 
-        for row_index, row in enumerate(self.vision):
-            for col_index, terrain in enumerate(row):
-                terrain_item = terrain.getItem()
-
-                if isinstance(terrain_item, Water):
-                    water_distance = abs(self.player_pos[0] - row_index) + abs(self.player_pos[1] - col_index)
-                    has_water.append(((row_index, col_index), water_distance))
-
-        self.has_items = has_water
-
-        if not has_water:
-            print("No water seen in the vicinity.")
-            return self.vision_path
-
-        closest = min(has_water, key=lambda x: x[1])
-
-        water_x, water_y = closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            # max prevents movement direction from going negative
-            max(player_x - water_x, 0),         # move north (player position - row index of closest water)
-            max(water_x - player_x, 0),         # move south (row index of closest water - player position)
-            max(water_y - player_y, 0),         # move east (col index of closest water - player position)
-            max(player_y - water_y, 0)          # move west (player positon - col index of closest water)
+        self.vision_path = self._closest(
+            lambda terrain: _has_item(
+                terrain, Water
+            )
         )
 
         return self.vision_path
 
     def second_closest_water(self) -> Path:
-        self.closest_water()                            # updates has_items
+        """
+        Return a path to the second-closest visible water.
+        """
 
-        has_water = self.has_items.copy()
-
-        if len(has_water) < 2:
-            print("Water is only seen once (or not seen) in the vicinity")
-            return self.vision_path
-
-        closest = min(has_water, key=lambda x: x[1])
-        has_water.remove(closest)
-        second_closest = min(has_water, key=lambda x: x[1])
-
-        water_x, water_y = second_closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            max(player_x - water_x, 0),
-            max(water_x - player_x, 0),
-            max(water_y - player_y, 0),
-            max(player_y - water_y, 0)
+        self.vision_path = self._closest(
+            lambda terrain: _has_item(
+                terrain, Water
+            ),
+            rank=1           # means to get the second-closest path
         )
+
         return self.vision_path
 
     def closest_gold(self) -> Path:
-        has_gold = []
+        """
+        Return a path to the closest visible gold.
+        """
 
-        for row_index, row in enumerate(self.vision):
-            for col_index, terrain in enumerate(row):
-                terrain_item = terrain.getItem()
-
-                if isinstance(terrain_item, Gold):
-                    gold_distance = abs(self.player_pos[0] - row_index) + abs(self.player_pos[1] - col_index)
-                    has_gold.append(((row_index, col_index), gold_distance))
-
-        self.has_items = has_gold
-
-        if not has_gold:
-            print("No gold seen in the vicinity.")
-            return self.vision_path
-
-        closest = min(has_gold, key=lambda x: x[1])
-
-        gold_x, gold_y = closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            # max prevents movement direction from going negative
-            max(player_x - gold_x, 0),          # move north (player position - row index of closest gold)
-            max(gold_x - player_x, 0),          # move south (row index of closest gold - player position)
-            max(gold_y - player_y, 0),          # move east (col index of closest gold - player position)
-            max(player_y - gold_y, 0)           # move west (player positon - col index of closest gold)
+        self.vision_path = self._closest(
+            lambda terrain: _has_item(
+                terrain, Gold
+            )
         )
 
         return self.vision_path
 
     def second_closest_gold(self) -> Path:
-        self.closest_gold()                             # updates has_items
+        """
+        Return a path to the second-closest visible gold.
+        """
 
-        has_gold = self.has_items.copy()
-
-        if len(has_gold) < 2:
-            print("Gold is only seen once (or not seen) in the vicinity")
-            return self.vision_path
-
-        closest = min(has_gold, key=lambda x: x[1])
-        has_gold.remove(closest)
-        second_closest = min(has_gold, key=lambda x: x[1])
-
-        gold_x, gold_y = second_closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            max(player_x - gold_x, 0),
-            max(gold_x - player_x, 0),
-            max(gold_y - player_y, 0),
-            max(player_y - gold_y, 0)
+        self.vision_path = self._closest(
+            lambda terrain: _has_item(
+                terrain, Gold
+            ),
+            rank=1           # means to get the second-closest path
         )
+
         return self.vision_path
 
     def closest_trader(self) -> Path:
-        has_trader = []
+        """
+        Return a path to the closest visible trader.
+        """
 
-        for row_index, row in enumerate(self.vision):
-            for col_index, terrain in enumerate(row):
-                terrain_item = terrain.getItem()
-
-                if isinstance(terrain_item, Trader):
-                    trader_distance = abs(self.player_pos[0] - row_index) + abs(self.player_pos[1] - col_index)
-                    has_trader.append(((row_index, col_index), trader_distance))
-
-        self.has_items = has_trader
-
-        if not has_trader:
-            print("No trader seen in the vicinity.")
-            return self.vision_path
-
-        closest = min(has_trader, key=lambda x: x[1])
-
-        trader_x, trader_y = closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            # max prevents movement direction from going negative
-            max(player_x - trader_x, 0),        # move north (player position - row index of closest trader)
-            max(trader_x - player_x, 0),        # move south (row index of closest trader - player position)
-            max(trader_y - player_y, 0),        # move east (col index of closest trader - player position)
-            max(player_y - trader_y, 0)         # move west (player positon - col index of closest trader)
-        )
+        self.vision_path = self._closest(_has_trader)
 
         return self.vision_path
 
     def second_closest_trader(self) -> Path:
-        self.closest_trader()                           # updates has_items
+        """
+        Return a path to the second-closest visible trader.
+        """
 
-        has_trader = self.has_items.copy()
-
-        if len(has_trader) < 2:
-            print("Trader is only seen once (or not seen) in the vicinity")
-            return self.vision_path
-
-        closest = min(has_trader, key=lambda x: x[1])
-        has_trader.remove(closest)
-        second_closest = min(has_trader, key=lambda x: x[1])
-
-        trader_x, trader_y = second_closest[0]
-        player_x, player_y = self.player_pos
-
-        self.vision_path = Path(
-            max(player_x - trader_x, 0),
-            max(trader_x - player_x, 0),
-            max(trader_y - player_y, 0),
-            max(player_y - trader_y, 0)
-        )
+        self.vision_path = self._closest(_has_trader, rank=1)
+        
         return self.vision_path
 
     def easiest_path(self) -> Path:
-        least_move_cost = 10000                 # arbitary initial number to get least cost
-        least_cost_square = ()
+        """
+        Return a path to a visible square with the cheapest terrain.
+        """
 
-        for row_index, row in enumerate(self.vision):
-                for col_index, terrain in enumerate(row):
-                    terrain_move_cost = terrain.movement_cost
-                    if terrain_move_cost < least_move_cost:
-                        least_cost_square = (row_index, col_index)
-
-        least_x, least_y = least_cost_square
         player_x, player_y = self.player_pos
+        range_north, range_south, range_east = self.neighboring_squares
 
-        self.vision_path = Path(
-                    max(player_x - least_x, 0),
-                    max(least_x - player_x, 0),
-                    max(least_y - player_y, 0),
-                    max(player_y - least_y, 0)
-                )
+        visible_terrains = [
+            self.vision_map.get_terrain(x, y)
+
+            for y in range(
+                max(player_y - range_north, 0),
+                min(player_y + range_south, self._vision_map.height - 1) + 1
+            )
+
+            for x in range(
+                player_x,
+                min(player_x + range_east, self.vision_map.width - 1) + 1
+            )
+        ]
+
+        if not visible_terrains:
+            return Path()
+
+        least_movement_cost = min(terrain.movement_cost for terrain in visible_terrains)
+
+        self.vision_path = self._closest(
+            lambda terrain: terrain.movement_cost() == least_movement_cost
+        )
+
         return self.vision_path
+
+
+class FocusedVision(Vision):
+    """
+    A subclass of Vision that only sees 1 north, 1 south, and 1 east of the player. 
+    """
+
+    def __init__(self, game_map: GameMap, player: Player):
+        self.visible_offsets = {
+            (0, 0),     # player's square
+            (1, -1),    # northeast (b/c south is +, while north is -)
+            (1, 0),     # east
+            (1, 1)      # southeast
+        }
+        super().__init__((1, 1, 1), game_map, player)
+
+
+class CautiousVision(Vision):
+    """
+    A subclass of Vision that only sees 1 north, 1 south, and 1 east of the player. 
+    """
+
+    def __init__(self, game_map: GameMap, player: Player):
+        self.visible_offsets = {
+            (0, 0),     # player's square
+            (0, -1),    # north
+            (1, 0),     # east
+            (0, 1)      # south
+        }
+        super().__init__((1, 1, 1), game_map, player)
+
+class KeenEyedVision(Vision):
+    """
+    A subclass of Vision that sees 1 north, 1 south, and 2 east of the player. 
+    """
+
+    def __init__(self, game_map: GameMap, player: Player):
+        self.visible_offsets = {
+            (0, -1), (1, -1)            # shape is similar to diagram provided in lecture 15 slides
+            (0, 0), (1, 0), (2, 0),
+            (0, 1), (1, 1)
+        }
+        super().__init__((1, 1, 2), game_map, player)
+
+
+class FarSightVision(Vision):
+    """
+    A subclass of Vision that sees 2 north, 2 south, and 2 east of the player. 
+    """
+
+    def __init__(self, game_map: GameMap, player: Player):
+        self.visible_offsets = {
+            (0, -2), (1, -2)            # shape is similar to diagram provided in lecture 15 slides
+            (0, -1), (1, -1), (2, -1),
+            (0, 0), (1, 0), (2, 0),
+            (0, 1), (1, 1), (2, 1),
+            (0, 2), (1, 2)
+        }
+        super().__init__((2, 2, 2), game_map, player)
