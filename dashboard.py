@@ -31,8 +31,26 @@ TERRAIN_EMOJIS = {
     "forest": "🌲",
 }
 PLAYER_EMOJI = "🚶"
+GOAL_EMOJI = "🏁"
+GOAL_COLOR = "#b22222"  # red background for the goal square, shown even out of view
 
-VISIBLE_STYLE = "on grey30"  # background behind the squares the player can see
+# Squares the player has already walked on. The symbol must be two columns
+# wide: "👣" (footprints) or "••" (two dots) both work.
+TRAIL_SYMBOL = "👣"
+TRAIL_STYLE = "bold black on #8a8a8a"  # medium grey background; black for the dots
+
+# Background color of each terrain's squares while they are in the player's
+# view; squares out of view have no background. The shades are deep enough
+# for the emojis to stand out, and each terrain has its own brightness level
+# (plains brightest, swamp darkest) so they can be told apart without
+# relying on hue alone.
+TERRAIN_COLORS = {
+    "plains": "#a89a32",    # yellow
+    "desert": "#8f4a1c",    # orange
+    "forest": "#2f8a38",    # green
+    "swamp": "#163d22",     # dark green
+    "mountain": "#3f6f9c",  # blue
+}
 
 # Marker and color for each kind of log line (see Game.add_log)
 LOG_STYLES = {
@@ -67,6 +85,17 @@ class Dashboard:
             console: The rich Console to draw on. A new one is made if not given.
         """
         self.console = console if console is not None else Console()
+
+    # Columns used by everything except the map squares: the map panel's
+    # borders and padding (4), the gap between columns (1), and the side
+    # panels (34).
+    EXTRA_COLUMNS = 39
+    COLUMNS_PER_SQUARE = 4
+
+    @classmethod
+    def columns_needed(cls, map_width: int) -> int:
+        """How many terminal columns the dashboard needs for a map this wide."""
+        return cls.COLUMNS_PER_SQUARE * map_width + cls.EXTRA_COLUMNS
 
     def clear(self):
         """
@@ -129,7 +158,11 @@ class Dashboard:
     # Panels
     # ------------------------------------------------------------------ #
     def _map_panel(self, game: Game) -> Panel:
-        """The map, with the player's square marked and visible squares highlighted."""
+        """
+        The map. Squares the player can see get their terrain's background
+        color; squares out of view have no background. The player's square
+        shows the player.
+        """
         player = game.player
         vision = player.vision_scope
         game_map = game.game_map
@@ -137,14 +170,29 @@ class Dashboard:
         text = Text()
         for y in range(game_map.height):
             for x in range(game_map.width):
-                if (x, y) == player.get_curr_location():
+                terrain_name = game_map.get_terrain(x, y).name
+                is_player = (x, y) == player.get_curr_location()
+                on_trail = (x, y) in game.trail and not is_player
+                if is_player:
                     symbol = PLAYER_EMOJI
+                elif game_map.is_goal(x, y):
+                    symbol = GOAL_EMOJI
+                elif on_trail:
+                    symbol = TRAIL_SYMBOL
                 else:
-                    symbol = TERRAIN_EMOJIS[game_map.get_terrain(x, y).name]
-                style = VISIBLE_STYLE if vision is not None and vision.can_see(x, y) else ""
+                    symbol = TERRAIN_EMOJIS[terrain_name]
+                visible = vision is not None and vision.can_see(x, y)
+                if game_map.is_goal(x, y):
+                    style = f"on {GOAL_COLOR}"  # always red, so the goal is easy to find
+                elif on_trail:
+                    style = TRAIL_STYLE  # always shown, so the route so far is easy to follow
+                elif visible or is_player:  # the player's own square keeps its terrain color
+                    style = f"on {TERRAIN_COLORS[terrain_name]}"
+                else:
+                    style = ""
                 text.append(f" {symbol} ", style=style)  # every square is 4 columns wide
             text.append("\n")
-        text.append("Goal: reach the east (right) edge", style="dim")
+        text.rstrip()  # no blank line after the last row
         return Panel(text, title="Map", border_style="green")
 
     def _square_panel(self, game: Game) -> Panel:
@@ -162,6 +210,7 @@ class Dashboard:
         table.add_row("Vision", type(vision).__name__ if vision is not None else "-")
         table.add_row("Here", ", ".join(item.name for item in terrain.resources) or "nothing left")
         table.add_row("Trader", "yes (press t)" if terrain.trader is not None else "no")
+        table.add_row("Goal", self._describe_goal(game))
         table.add_row("Plan", self._describe_plan(game))
         return Panel(table, title="This square", border_style="yellow")
 
@@ -183,15 +232,17 @@ class Dashboard:
         return Panel(table, title="Player", border_style="magenta")
 
     def _inventory_panel(self, game: Game) -> Panel:
-        """The numbered list of items the player is carrying."""
-        items = game.player.inventory
-        if not items:
+        """The numbered list of items the player is carrying, with identical items counted."""
+        groups = game.player.inventory_groups()
+        if not groups:
             body = Text("Empty", style="dim")
         else:
             body = Text()
-            for number, item in enumerate(items, start=1):
-                body.append(f"{number}. {item.name} ")
-                body.append(f"({_describe_bonus(item)})\n", style="dim")
+            for number, (item, count) in enumerate(groups, start=1):
+                body.append(f"{number}. {item.name}")
+                if count > 1:
+                    body.append(f" x{count}", style="bold")
+                body.append(f" ({_describe_bonus(item)}{' each' if count > 1 else ''})\n", style="dim")
             body.rstrip()
         return Panel(body, title="Inventory (press u)", border_style="blue")
 
@@ -205,6 +256,20 @@ class Dashboard:
     # ------------------------------------------------------------------ #
     # Helpers
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _describe_goal(game: Game) -> str:
+        """How far the goal is from the player, such as '🏁 6 east, 2 north'."""
+        player_x, player_y = game.player.get_curr_location()
+        goal_x, goal_y = game.game_map.goal
+        parts = []
+        if goal_x > player_x:
+            parts.append(f"{goal_x - player_x} east")
+        if goal_y < player_y:
+            parts.append(f"{player_y - goal_y} north")
+        elif goal_y > player_y:
+            parts.append(f"{goal_y - player_y} south")
+        return f"{GOAL_EMOJI} " + (", ".join(parts) if parts else "here")
+
     @staticmethod
     def _describe_plan(game: Game) -> str:
         """The brain's planned moves as arrows, such as '→ ↘ →'."""
