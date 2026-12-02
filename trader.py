@@ -4,14 +4,19 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, List, Optional
 
-from item import Item, Food, Gold, Water
+from item import Item, Food, Water
 
 
+# Everything that can change hands in a trade
 RESOURCES = ("gold", "water", "food")
 
-# Names of the Player attributes the trader reads and writes
-PLAYER_STOCK_ATTR = {"gold": "currGold", "water": "currWater", "food": "currFood"}
-PLAYER_MAX_ATTR = {"water": "maxWater", "food": "maxFood"}  # gold has no cap
+# What a trader sells. Gold is only ever paid to a trader, never received from one.
+TRADER_GOODS = ("water", "food")
+
+# Names of the Player properties the trader reads. Amounts are changed through
+# the matching Player method, e.g. "curr_gold" is changed with change_curr_gold().
+PLAYER_STOCK_ATTR = {"gold": "curr_gold", "water": "curr_water", "food": "curr_food"}
+PLAYER_MAX_ATTR = {"water": "max_water", "food": "max_food"}  # gold has no cap
 
 # tolerance for comparing floating point trade values
 EPSILON = 1e-9
@@ -36,7 +41,7 @@ class Bundle:
         """How much of one resource ('gold', 'water', or 'food') this holds."""
         return getattr(self, resource)
 
-    def isEmpty(self) -> bool:
+    def is_empty(self) -> bool:
         return all(self.amount(r) == 0 for r in RESOURCES)
 
     def __str__(self):
@@ -98,14 +103,15 @@ class TraderState(Enum):
 
 class Trader:
     """
-    The standard trader. It has an unlimited supply of gold, water, and food
-    and trades at fixed relative values (PRICES), but always wants to come out
-    slightly ahead so the player can't exploit it.
+    The standard trader. It has an unlimited supply of water and food, which
+    the player pays for with gold, water, food, or a mix (the trader never
+    gives out gold). It trades at fixed relative values (PRICES), but always
+    wants to come out slightly ahead so the player can't exploit it.
 
     Subclasses change its personality by overriding small hooks:
-        requiredMargin()     how much extra value it demands this round
-        isInsulting()        whether an offer is so low it ends the talks at once
-        counterStrategies()  how it builds counter-offers (and in what order)
+        required_margin()     how much extra value it demands this round
+        is_insulting()        whether an offer is so low it ends the talks at once
+        counter_strategies()  how it builds counter-offers (and in what order)
     and by passing different patience / margin / cooldown values.
     """
 
@@ -113,8 +119,8 @@ class Trader:
     # is worth a bit more than a unit of water or food.
     PRICES = {"gold": 3, "water": 2, "food": 2}
 
-    # Shared game clock for every trader (see advanceTurn).
-    currentTurn = 0
+    # Shared game clock for every trader (see advance_turn).
+    current_turn = 0
 
     GREETING = "Greetings, traveller! I've got goods to swap."
     ACCEPT_LINE = "Deal! A pleasure doing business."
@@ -125,54 +131,52 @@ class Trader:
 
     def __init__(
         self,
-        patienceLimit: int = 3,
-        baseMargin: float = 0.15,
-        minMargin: float = 0.0,
-        cooldownTurns: int = 1,
+        patience_limit: int = 3,
+        base_margin: float = 0.15,
+        min_margin: float = 0.0,
+        cooldown_turns: int = 1,
         rng: Optional[random.Random] = None,
     ):
         """
-        patienceLimit  how many counter-offers it makes before it loses patience
-        baseMargin     extra value it wants on top of a fair swap (0.15 = 15%)
-        minMargin      the lowest margin it will ever accept
-        cooldownTurns  turns it refuses to talk after getting mad
-        rng            random source (pass a seeded Random for repeatable games)
+        patience_limit  how many counter-offers it makes before it loses patience
+        base_margin     extra value it wants on top of a fair swap (0.15 = 15%)
+        min_margin      the lowest margin it will ever accept
+        cooldown_turns  turns it refuses to talk after getting mad
+        rng             random source (pass a seeded Random for repeatable games)
         """
         self.name = "Travelling Trader"  # same for every type: the player can't tell them apart
-        self.traderType = type(self).__name__
-        self.patienceLimit = patienceLimit
-        self.baseMargin = baseMargin
-        self.minMargin = minMargin
-        self.cooldownTurns = cooldownTurns
+        self.trader_type = type(self).__name__
+        self.patience_limit = patience_limit
+        self.base_margin = base_margin
+        self.min_margin = min_margin
+        self.cooldown_turns = cooldown_turns
         self.rng = rng if rng is not None else random.Random()
 
-        # The wares on offer. Supply is unlimited, so every item is repeating.
-        coin = Gold("Gold Coin", 1)
-        coin.repeatBonus = True
+        # The wares on offer, shown to the player. Supply is unlimited.
+        # Gold isn't here: the player pays with gold but can't buy it.
         self.inventory: List[Item] = [
-            coin,
             Water("Water Flask", self.PRICES["water"], 1, True),
             Food("Trail Rations", self.PRICES["food"], 1, True),
         ]
 
-        self.counterCount = 0                            # counter-offers made so far
+        self.counter_count = 0                            # counter-offers made so far
         self._state = TraderState.IDLE
-        self._pendingOffer: Optional[TradeOffer] = None  # the counter-offer on the table
-        self._negotiationTurn = 0                        # turn the negotiation is on
-        self._readyTurn = 0                              # turn the trader is available again
+        self._pending_offer: Optional[TradeOffer] = None  # the counter-offer on the table
+        self._negotiation_turn = 0                        # turn the negotiation is on
+        self._ready_turn = 0                              # turn the trader is available again
 
     # ------------------------------------------------------------------ #
     # Game clock
     # ------------------------------------------------------------------ #
     @classmethod
-    def advanceTurn(cls):
+    def advance_turn(cls):
         """Move every trader forward one turn. Call once per game turn."""
-        Trader.currentTurn += 1  # always on Trader so all subclasses share one clock
+        Trader.current_turn += 1  # always on Trader so all subclasses share one clock
 
     @classmethod
-    def resetClock(cls):
+    def reset_clock(cls):
         """Reset the shared clock (use when starting a new game)."""
-        Trader.currentTurn = 0
+        Trader.current_turn = 0
 
     # ------------------------------------------------------------------ #
     # State
@@ -185,50 +189,50 @@ class Trader:
 
     def _refresh(self):
         """Return to Idle if a cooldown has ended or a negotiation went stale."""
-        now = Trader.currentTurn
+        now = Trader.current_turn
         if self._state in (TraderState.TRADE_ACCEPTED, TraderState.MAD):
-            if now >= self._readyTurn:
-                self._becomeIdle()
+            if now >= self._ready_turn:
+                self._become_idle()
         elif self._state == TraderState.COUNTER_OFFERING:
             # A negotiation only lasts for the turn it started on.
-            if now > self._negotiationTurn:
-                self._becomeIdle()
+            if now > self._negotiation_turn:
+                self._become_idle()
 
-    def _becomeIdle(self):
+    def _become_idle(self):
         self._state = TraderState.IDLE
-        self.counterCount = 0
-        self._pendingOffer = None
+        self.counter_count = 0
+        self._pending_offer = None
 
     # ------------------------------------------------------------------ #
     # Showing what the trader has
     # ------------------------------------------------------------------ #
-    def describeItems(self) -> str:
+    def describe_items(self) -> str:
         """Return a description of the trader's wares."""
         lines = [f'{self.name}: "{self.GREETING}"', "  Wares (unlimited supply):"]
         lines += [f"   - {item.name}" for item in self.inventory]
         lines.append("  Rough values: "
                      + ", ".join(f"1 {r} = {self.PRICES[r]}" for r in RESOURCES))
-        lines.append("  Offer me what you'll give and what you want in return.")
+        lines.append("  Tell me what water or food you want, and what gold, water, or food you'll pay.")
         return "\n".join(lines)
 
-    def showItems(self):
-        """Print the trader's wares (the 'showItems' step in the diagrams)."""
-        print(self.describeItems())
+    def show_items(self):
+        """Print the trader's wares (the 'show_items' step in the diagrams)."""
+        print(self.describe_items())
 
     # ------------------------------------------------------------------ #
     # Personality hooks (overridden by subclasses)
     # ------------------------------------------------------------------ #
-    def requiredMargin(self) -> float:
+    def required_margin(self) -> float:
         """Extra value (as a fraction) the trader wants for this evaluation."""
-        return max(self.minMargin, self.baseMargin)
+        return max(self.min_margin, self.base_margin)
 
-    def isInsulting(self, offer: TradeOffer) -> bool:
+    def is_insulting(self, offer: TradeOffer) -> bool:
         """True if the offer is so low the trader ends the talks immediately."""
         return False
 
-    def counterStrategies(self) -> List[Callable]:
+    def counter_strategies(self) -> List[Callable]:
         """The ways this trader tries to build a counter-offer, in order."""
-        return [self._shrinkRequest, self._raiseOffer]
+        return [self._shrink_request, self._raise_offer]
 
     # ------------------------------------------------------------------ #
     # Public entry points
@@ -250,125 +254,127 @@ class Trader:
         if problem:
             return TradeResponse(TradeStatus.INVALID, problem)
 
-        if self._pendingOffer is not None and offer == self._pendingOffer:
-            return self.acceptTrade(player, offer)
+        if self._pending_offer is not None and offer == self._pending_offer:
+            return self.accept_trade(player, offer)
 
-        return self.evaluateOffer(player, offer)
+        return self.evaluate_offer(player, offer)
 
-    def acceptCounterOffer(self, player) -> TradeResponse:
+    def accept_counter_offer(self, player) -> TradeResponse:
         """Accept the trader's most recent counter-offer."""
         self._refresh()
-        if self._pendingOffer is None:
+        if self._pending_offer is None:
             return TradeResponse(TradeStatus.INVALID, "There is no counter-offer to accept.")
-        return self.trade(player, self._pendingOffer)
+        return self.trade(player, self._pending_offer)
 
-    def walkAway(self):
+    def walk_away(self):
         """The player ends a negotiation without a deal (no hard feelings)."""
         self._refresh()
         if self._state == TraderState.COUNTER_OFFERING:
-            self._becomeIdle()
+            self._become_idle()
 
     # ------------------------------------------------------------------ #
     # Decision making (the Evaluating Offer state)
     # ------------------------------------------------------------------ #
-    def evaluateOffer(self, player, offer: TradeOffer) -> TradeResponse:
+    def evaluate_offer(self, player, offer: TradeOffer) -> TradeResponse:
         """
         Decide whether to accept, counter, or reject. Expects an offer that has
         already passed validation (trade() does this for you).
         """
-        margin = self.requiredMargin()  # decided once so a whole evaluation is consistent
+        margin = self.required_margin()  # decided once so a whole evaluation is consistent
         self._state = TraderState.EVALUATING
 
-        if self.checkOfferFairness(offer, margin):
-            return self.acceptTrade(player, offer)
+        if self.check_offer_fairness(offer, margin):
+            return self.accept_trade(player, offer)
 
         # The offer is too low. Can the trader still be bothered to haggle?
-        if self.isInsulting(offer) or not self.checkPatience():
-            return self.rejectTrade()
+        if self.is_insulting(offer) or not self.check_patience():
+            return self.reject_trade()
 
-        counter = self.makeCounterOffer(player, offer, margin)
+        counter = self.make_counter_offer(player, offer, margin)
         if counter is None:
-            return self.rejectTrade()  # no workable deal exists
-        return self.presentTrade(counter)
+            return self.reject_trade()  # no workable deal exists
+        return self.present_trade(counter)
 
-    def valueOf(self, bundle: Bundle) -> float:
+    def value_of(self, bundle: Bundle) -> float:
         """The total trade value of a bundle."""
         return sum(self.PRICES[r] * bundle.amount(r) for r in RESOURCES)
 
-    def checkOfferFairness(self, offer: TradeOffer, margin: Optional[float] = None) -> bool:
+    def check_offer_fairness(self, offer: TradeOffer, margin: Optional[float] = None) -> bool:
         """True if what the trader receives is worth enough for what it gives."""
         if margin is None:
-            margin = self.requiredMargin()
-        received = self.valueOf(offer.offered)
-        given = self.valueOf(offer.requested)
+            margin = self.required_margin()
+        received = self.value_of(offer.offered)
+        given = self.value_of(offer.requested)
         return received + EPSILON >= given * (1 + margin)
 
-    def checkPatience(self) -> bool:
+    def check_patience(self) -> bool:
         """True if the trader will still make another counter-offer."""
-        return self.counterCount < self.patienceLimit
+        return self.counter_count < self.patience_limit
 
     # ------------------------------------------------------------------ #
     # Actions (the outcomes in the state diagram)
     # ------------------------------------------------------------------ #
-    def acceptTrade(self, player, offer: TradeOffer) -> TradeResponse:
+    def accept_trade(self, player, offer: TradeOffer) -> TradeResponse:
         """Trade Accepted: swap the resources and rest until the next turn."""
-        self.exchangeResources(player, offer)
+        self.exchange_resources(player, offer)
         self._state = TraderState.TRADE_ACCEPTED
-        self._readyTurn = Trader.currentTurn + 1
-        self._pendingOffer = None
+        self._ready_turn = Trader.current_turn + 1
+        self._pending_offer = None
         return TradeResponse(TradeStatus.ACCEPTED, self.ACCEPT_LINE, offer)
 
-    def presentTrade(self, counter: TradeOffer) -> TradeResponse:
+    def present_trade(self, counter: TradeOffer) -> TradeResponse:
         """Counter-Offering: put a new proposal on the table."""
-        self.counterCount += 1
+        self.counter_count += 1
         self._state = TraderState.COUNTER_OFFERING
-        self._pendingOffer = counter
-        self._negotiationTurn = Trader.currentTurn
+        self._pending_offer = counter
+        self._negotiation_turn = Trader.current_turn
         return TradeResponse(TradeStatus.COUNTERED, self.COUNTER_LINE, counter)
 
-    def rejectTrade(self) -> TradeResponse:
+    def reject_trade(self) -> TradeResponse:
         """Mad / Reject Trade: end the talks and refuse to deal for a while."""
-        self.endNegotiation()
+        self.end_negotiation()
         self._state = TraderState.MAD
-        self._readyTurn = Trader.currentTurn + self.cooldownTurns
+        self._ready_turn = Trader.current_turn + self.cooldown_turns
         return TradeResponse(TradeStatus.REJECTED, self.REJECT_LINE)
 
-    def endNegotiation(self):
+    def end_negotiation(self):
         """Throw away any counter-offer that was on the table."""
-        self._pendingOffer = None
+        self._pending_offer = None
 
-    def exchangeResources(self, player, offer: TradeOffer):
+    def exchange_resources(self, player, offer: TradeOffer):
         """Move the resources: the player pays `offered` and receives `requested`."""
         problem = self._validate(player, offer)
         if problem:
             raise ValueError(problem)
         for resource in RESOURCES:
             attr = PLAYER_STOCK_ATTR[resource]
-            newAmount = (getattr(player, attr, 0)
+            current = getattr(player, attr, 0)
+            new_amount = (current
                          - offer.offered.amount(resource)
                          + offer.requested.amount(resource))
             cap = self._capacity(player, resource)
             if cap is not None:
-                newAmount = min(newAmount, cap)  # current can never exceed max
-            setattr(player, attr, newAmount)
+                new_amount = min(new_amount, cap)  # current can never exceed max
+            if new_amount != current:
+                getattr(player, f"change_{attr}")(new_amount - current)
 
     # ------------------------------------------------------------------ #
     # Building counter-offers
     # ------------------------------------------------------------------ #
-    def makeCounterOffer(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
+    def make_counter_offer(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
         """Try each strategy in turn; return the first fair, affordable counter."""
-        for strategy in self.counterStrategies():
+        for strategy in self.counter_strategies():
             counter = strategy(player, offer, margin)
             if (counter is not None
                     and counter != offer
                     and self._validate(player, counter) is None
-                    and self.checkOfferFairness(counter, margin)):
+                    and self.check_offer_fairness(counter, margin)):
                 return counter
         return None
 
-    def _shrinkRequest(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
+    def _shrink_request(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
         """Counter by giving less: keep the player's payment, cut what they get."""
-        budget = self.valueOf(offer.offered) / (1 + margin)
+        budget = self.value_of(offer.offered) / (1 + margin)
         amounts = {r: offer.requested.amount(r) for r in RESOURCES}
 
         def total():
@@ -381,13 +387,13 @@ class Trader:
             amounts[biggest] -= 1
 
         smaller = Bundle(**amounts)
-        if smaller.isEmpty():
+        if smaller.is_empty():
             return None  # the payment can't even buy one unit
         return TradeOffer(offer.offered, smaller)
 
-    def _raiseOffer(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
+    def _raise_offer(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
         """Counter by asking for more: keep what they get, raise the payment."""
-        needed = self.valueOf(offer.requested) * (1 + margin) - self.valueOf(offer.offered)
+        needed = self.value_of(offer.requested) * (1 + margin) - self.value_of(offer.offered)
         amounts = {r: offer.offered.amount(r) for r in RESOURCES}
 
         # Ask for more of what they already offered first, then anything else
@@ -426,8 +432,12 @@ class Trader:
 
     def _validate(self, player, offer: TradeOffer) -> Optional[str]:
         """Return a reason the offer is impossible, or None if it is fine."""
-        if offer.offered.isEmpty() or offer.requested.isEmpty():
+        if offer.offered.is_empty() or offer.requested.is_empty():
             return "A trade needs something offered and something requested."
+
+        for resource in RESOURCES:
+            if resource not in TRADER_GOODS and offer.requested.amount(resource):
+                return f"I don't sell {resource}. I only sell {' and '.join(TRADER_GOODS)}."
 
         for resource in RESOURCES:
             giving = offer.offered.amount(resource)
@@ -445,7 +455,7 @@ class Trader:
         return None
 
     def __repr__(self):
-        return f"<{self.traderType} state={self.state.name} counters={self.counterCount}>"
+        return f"<{self.trader_type} state={self.state.name} counters={self.counter_count}>"
 
 
 class GrumpyTrader(Trader):
@@ -465,13 +475,13 @@ class GrumpyTrader(Trader):
     INSULT_RATIO = 0.5  # offers worth under half of what is asked are insulting
 
     def __init__(self, rng: Optional[random.Random] = None):
-        super().__init__(patienceLimit=2, baseMargin=0.30, cooldownTurns=3, rng=rng)
+        super().__init__(patience_limit=2, base_margin=0.30, cooldown_turns=3, rng=rng)
 
-    def isInsulting(self, offer: TradeOffer) -> bool:
-        return self.valueOf(offer.offered) < self.INSULT_RATIO * self.valueOf(offer.requested)
+    def is_insulting(self, offer: TradeOffer) -> bool:
+        return self.value_of(offer.offered) < self.INSULT_RATIO * self.value_of(offer.requested)
 
-    def counterStrategies(self) -> List[Callable]:
-        return [self._raiseOffer, self._shrinkRequest]
+    def counter_strategies(self) -> List[Callable]:
+        return [self._raise_offer, self._shrink_request]
 
 
 class FickleTrader(Trader):
@@ -486,11 +496,11 @@ class FickleTrader(Trader):
     REJECT_LINE = "I've changed my mind about the whole thing. Goodbye!"
 
     def __init__(self, rng: Optional[random.Random] = None):
-        # baseMargin is the highest margin it might demand; minMargin the lowest.
-        super().__init__(patienceLimit=4, baseMargin=0.45, minMargin=0.0, rng=rng)
+        # base_margin is the highest margin it might demand; min_margin the lowest.
+        super().__init__(patience_limit=4, base_margin=0.45, min_margin=0.0, rng=rng)
 
-    def requiredMargin(self) -> float:
-        return self.rng.uniform(self.minMargin, self.baseMargin)
+    def required_margin(self) -> float:
+        return self.rng.uniform(self.min_margin, self.base_margin)
 
 
 class FriendlyTrader(Trader):
@@ -507,18 +517,18 @@ class FriendlyTrader(Trader):
     SOFTENING_PER_COUNTER = 0.05  # margin drops by this much per counter-offer
 
     def __init__(self, rng: Optional[random.Random] = None):
-        super().__init__(patienceLimit=5, baseMargin=0.20, minMargin=0.05, rng=rng)
+        super().__init__(patience_limit=5, base_margin=0.20, min_margin=0.05, rng=rng)
 
-    def requiredMargin(self) -> float:
-        softened = self.baseMargin - self.SOFTENING_PER_COUNTER * self.counterCount
-        return max(self.minMargin, softened)
+    def required_margin(self) -> float:
+        softened = self.base_margin - self.SOFTENING_PER_COUNTER * self.counter_count
+        return max(self.min_margin, softened)
 
 
 # Every kind of trader the game can place on the map
 TRADER_TYPES = (Trader, GrumpyTrader, FickleTrader, FriendlyTrader)
 
 
-def createRandomTrader(rng: Optional[random.Random] = None) -> Trader:
+def create_random_trader(rng: Optional[random.Random] = None) -> Trader:
     """Create a trader of a randomly chosen type (the player can't tell which)."""
     chooser = rng if rng is not None else random
     return chooser.choice(TRADER_TYPES)()
@@ -528,18 +538,27 @@ class _DemoPlayer:
     """A minimal stand-in for the real Player, used only by the demo."""
 
     def __init__(self):
-        self.currGold = 5
-        self.currWater = 6
-        self.currFood = 6
-        self.maxWater = 20
-        self.maxFood = 20
+        self.curr_gold = 5
+        self.curr_water = 6
+        self.curr_food = 6
+        self.max_water = 20
+        self.max_food = 20
+
+    def change_curr_gold(self, amount: int):
+        self.curr_gold += amount
+
+    def change_curr_water(self, amount: int):
+        self.curr_water += amount
+
+    def change_curr_food(self, amount: int):
+        self.curr_food += amount
 
     def __str__(self):
-        return (f"You have {self.currGold} gold, {self.currWater}/{self.maxWater} water, "
-                f"{self.currFood}/{self.maxFood} food.")
+        return (f"You have {self.curr_gold} gold, {self.curr_water}/{self.max_water} water, "
+                f"{self.curr_food}/{self.max_food} food.")
 
 
-def _parseBundle(text: str) -> Bundle:
+def _parse_bundle(text: str) -> Bundle:
     """Turn text like '2 food and 1 gold' into a Bundle."""
     tokens = [t for t in text.replace(",", " ").replace("+", " ").split() if t.lower() != "and"]
     if not tokens or len(tokens) % 2:
@@ -557,15 +576,15 @@ def _parseBundle(text: str) -> Bundle:
     return Bundle(**amounts)
 
 
-def _parseOffer(text: str) -> TradeOffer:
+def _parse_offer(text: str) -> TradeOffer:
     """Turn text like '2 food and 1 gold for 3 water' into a TradeOffer."""
     parts = text.lower().split(" for ")
     if len(parts) != 2:
         raise ValueError("Write an offer like: 2 food and 1 gold for 3 water")
-    return TradeOffer(_parseBundle(parts[0]), _parseBundle(parts[1]))
+    return TradeOffer(_parse_bundle(parts[0]), _parse_bundle(parts[1]))
 
 
-def _playInteractively():
+def _play_interactively():
     """Let a person haggle with a trader of their choice."""
     print("Pick a trader:")
     for number, kind in enumerate(TRADER_TYPES, start=1):
@@ -579,12 +598,12 @@ def _playInteractively():
     if choice.isdigit() and 1 <= int(choice) <= len(TRADER_TYPES):
         trader = TRADER_TYPES[int(choice) - 1]()
     else:
-        trader = createRandomTrader()
+        trader = create_random_trader()
 
     player = _DemoPlayer()
-    Trader.resetClock()
+    Trader.reset_clock()
     print()
-    trader.showItems()
+    trader.show_items()
     print("\nAt the > prompt, type one of:")
     print("  an offer, written as: <what you give> for <what you get>")
     print("      example:  3 gold and 2 food for 6 water")
@@ -593,7 +612,7 @@ def _playInteractively():
     print("  quit     leave (exit and q also work)\n")
 
     while True:
-        print(f"[turn {Trader.currentTurn}] {player}")
+        print(f"[turn {Trader.current_turn}] {player}")
         try:
             command = input("> ").strip().lower()
         except (EOFError, KeyboardInterrupt):
@@ -604,14 +623,14 @@ def _playInteractively():
         if command in ("quit", "exit", "q"):
             break
         if command == "next":
-            Trader.advanceTurn()
+            Trader.advance_turn()
             print("A new day dawns.\n")
             continue
         if command in ("accept", "a"):
-            response = trader.acceptCounterOffer(player)
+            response = trader.accept_counter_offer(player)
         else:
             try:
-                response = trader.trade(player, _parseOffer(command))
+                response = trader.trade(player, _parse_offer(command))
             except ValueError as error:
                 print(f"  Sorry, I didn't understand that. {error}")
                 print("  (Or type accept, next, or quit.)\n")
@@ -619,28 +638,28 @@ def _playInteractively():
         print(f"  Trader: {response}\n")
 
 
-def _runAutomatedDemo():
+def _run_automated_demo():
     """Show every trader type facing a haggler who accepts, and one who won't budge."""
     scenarios = (("accepts the first counter-offer", True),
                  ("never changes the offer", False))
     # trader's opening margin, so each personality has to decide how to react
-    nearlyFair = TradeOffer(Bundle(gold=3, food=2), Bundle(water=6))
+    nearly_fair = TradeOffer(Bundle(gold=3, food=2), Bundle(water=6))
     for kind in TRADER_TYPES:
-        for description, acceptsCounter in scenarios:
-            Trader.resetClock()
+        for description, accepts_counter in scenarios:
+            Trader.reset_clock()
             trader = kind(rng=random.Random(3))
             player = _DemoPlayer()
             print(f"=== {kind.__name__}: player {description} ===")
             print(f"  {player}")
-            print(f"  Player offers: {nearlyFair}")
+            print(f"  Player offers: {nearly_fair}")
             for _ in range(10):
-                response = trader.trade(player, nearlyFair)
+                response = trader.trade(player, nearly_fair)
                 print(f"  Trader: {response}")
-                if response.countered and acceptsCounter:
+                if response.countered and accepts_counter:
                     print("  Player accepts the counter-offer.")
-                    response = trader.acceptCounterOffer(player)
+                    response = trader.accept_counter_offer(player)
                     print(f"  Trader: {response}")
-                if not response.countered or acceptsCounter:
+                if not response.countered or accepts_counter:
                     break
             print(f"  Result: {trader.state.value}. {player}\n")
 
@@ -648,6 +667,6 @@ def _runAutomatedDemo():
 if __name__ == "__main__":
     import sys
     if "--auto" in sys.argv:
-        _runAutomatedDemo()
+        _run_automated_demo()
     else:
-        _playInteractively()
+        _play_interactively()
