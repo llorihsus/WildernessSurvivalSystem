@@ -19,16 +19,32 @@ if TYPE_CHECKING:
     from WSS import Game
 
 
+# Every emoji here is a single character that all terminals draw two columns
+# wide. Emojis built with a variation selector (such as the mountain ⛰️) or
+# added after Unicode 11 (such as the standing person 🧍) are drawn narrower
+# in some terminals, including VS Code's, which pushes the map out of line.
 TERRAIN_EMOJIS = {
-    "plains": "🌱",
-    "mountain": "⛰️",
-    "desert": "🏜️",
+    "plains": "🌾",
+    "mountain": "🗻",
+    "desert": "🐫",
     "swamp": "🐊",
     "forest": "🌲",
 }
-PLAYER_EMOJI = "🧍"
+PLAYER_EMOJI = "🚶"
 
 VISIBLE_STYLE = "on grey30"  # background behind the squares the player can see
+
+# Marker and color for each kind of log line (see Game.add_log)
+LOG_STYLES = {
+    "move": ("»", "bold cyan"),
+    "story": (" ", "italic grey62"),
+    "found": ("+", "green"),
+    "item": ("+", "blue"),
+    "trade": ("$", "yellow"),
+    "brain": ("*", "magenta"),
+    "warn": ("!", "red"),
+    "info": ("-", ""),
+}
 
 MOVE_ARROWS = {
     Move.N: "↑",
@@ -52,14 +68,20 @@ class Dashboard:
         """
         self.console = console if console is not None else Console()
 
-    def full_screen(self):
+    def clear(self):
         """
-        Use the terminal's alternate screen while the game runs, so each
-        redraw replaces the dashboard at the top instead of scrolling down.
-        Use it in a with block; the normal terminal comes back afterwards.
-        The cursor stays visible so the user can see what they type.
+        Clear the screen and the scrollback, and move the cursor to the top.
+
+        Clearing the scrollback too means each redraw starts at the top
+        instead of piling up below the last one, while a dashboard taller
+        than the window can still be scrolled through.
         """
-        return self.console.screen(hide_cursor=False)
+        if self.console.is_terminal and not self.console.legacy_windows:
+            # cursor home, clear screen, clear scrollback
+            self.console.file.write("\x1b[H\x1b[2J\x1b[3J")
+            self.console.file.flush()
+        else:
+            self.console.clear()
 
     def show(self, game: Game, menu: str | None = None):
         """
@@ -69,8 +91,18 @@ class Dashboard:
             game: The game to draw.
             menu: The line of actions to show at the bottom, if any.
         """
-        self.console.clear()
+        self.clear()
         self.console.print(self.render(game, menu))
+
+    def show_full_log(self, game: Game):
+        """
+        Clear the terminal and print every log line, with a heading for each
+        turn. A long log runs past the bottom of the window and can be
+        scrolled like any other terminal output.
+        """
+        self.clear()
+        self.console.print(Panel(_format_log(game.log), title=f"Full log ({len(game.log)} lines)",
+                                 border_style="white", padding=(1, 2)))
 
     def render(self, game: Game, menu: str | None = None) -> Group:
         """Build the full screen for the game without printing it."""
@@ -110,7 +142,7 @@ class Dashboard:
                 else:
                     symbol = TERRAIN_EMOJIS[game_map.get_terrain(x, y).name]
                 style = VISIBLE_STYLE if vision is not None and vision.can_see(x, y) else ""
-                text.append(symbol + " ", style=style)
+                text.append(f" {symbol} ", style=style)  # every square is 4 columns wide
             text.append("\n")
         text.append("Goal: reach the east (right) edge", style="dim")
         return Panel(text, title="Map", border_style="green")
@@ -165,8 +197,10 @@ class Dashboard:
 
     def _log_panel(self, game: Game) -> Panel:
         """The most recent things that happened."""
-        body = Text("\n".join(game.log) if game.log else "Nothing yet.")
-        return Panel(body, title="Log", border_style="white")
+        return Panel(_format_log(game.recent_log()),
+                     title="Log (this turn, press l for all)" if game.LOG_TURNS == 1
+                     else f"Log (last {game.LOG_TURNS} turns, press l for all)",
+                     border_style="white", padding=(0, 1))
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -178,6 +212,37 @@ class Dashboard:
         if brain is None or brain.path.is_empty():
             return "none"
         return " ".join(MOVE_ARROWS[move] for move in brain.path.path)
+
+
+def _format_log(entries: list[tuple[int, str, str]]) -> Group | Text:
+    """
+    Lay out log entries for reading: a heading for each turn, a blank line
+    between turns, and a colored marker for each kind of entry. Each turn's
+    entries sit in a two-column grid, so long lines wrap under their text
+    instead of back to the left edge.
+
+    Args:
+        entries: (turn, kind, text) tuples, oldest first.
+    """
+    if not entries:
+        return Text("Nothing yet.", style="dim")
+
+    parts = []
+    grid = None
+    last_turn = None
+    for turn, kind, line in entries:
+        if turn != last_turn:
+            if last_turn is not None:
+                parts.append(Text(""))  # blank line between turns
+            parts.append(Text("Start" if turn == 0 else f"Turn {turn}", style="bold underline"))
+            grid = Table.grid(padding=(0, 1))
+            grid.add_column(width=3, justify="right")  # marker
+            grid.add_column()                          # text
+            parts.append(grid)
+            last_turn = turn
+        marker, style = LOG_STYLES.get(kind, LOG_STYLES["info"])
+        grid.add_row(Text(marker, style=style), Text(line, style=style))
+    return Group(*parts)
 
 
 def _bar(current: int, maximum: int, color: str, width: int = 10) -> Text:
