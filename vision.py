@@ -350,6 +350,37 @@ class Vision:
 
         return self.vision_path
 
+    def step_east(self) -> Path:
+        """
+        Return a one-step path east (E, NE, or SE) into the cheapest visible
+        square, used when there is nothing in sight to head for.
+
+        Returns:
+            A path with one step, or an empty path if no square to the east
+            is visible.
+        """
+        player_x, player_y = self.player_pos
+
+        # (movement cost, prefer straight east, move) for each visible square to the east
+        options = []
+        for move in (Move.E, Move.NE, Move.SE):
+            x, y = player_x + move.value[0], player_y + move.value[1]
+            if self._can_see(x, y):
+                terrain = self.vision_map.get_terrain(x, y)
+                options.append((terrain.movement_cost, move != Move.E, move, terrain))
+
+        result = Path()
+        if options:
+            _, _, move, terrain = min(options, key=lambda option: option[:2])
+            result.add_step(move, terrain.movement_cost, terrain.water_cost, terrain.food_cost)
+
+        self.vision_path = result
+        return result
+
+    def can_see(self, x: int, y: int) -> bool:
+        """True if the square at (x, y) is currently visible to the player."""
+        return self._can_see(x, y)
+
 
 class FocusedVision(Vision):
     """
