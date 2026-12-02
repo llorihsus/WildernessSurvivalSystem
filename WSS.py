@@ -5,8 +5,13 @@ This file gets the map width and height from the user, creates the map,
 displays terrain using emojis, and controls basic player movement.
 """
 
+import sys
+
 from map import GameMap
 
+# Print emojis correctly even when output is piped or redirected on Windows,
+# where Python would otherwise fall back to an encoding without emojis.
+sys.stdout.reconfigure(encoding="utf-8")
 
 TERRAIN_EMOJIS = {
     "plains": "🌱",
