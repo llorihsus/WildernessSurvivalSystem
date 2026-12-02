@@ -5,6 +5,7 @@ that make up the squares of the game map.
 """
 from item import Item, Food, Gold, Water
 from trader import Trader
+from vision import Vision, FarSightVision, KeenEyedVision, FocusedVision, CautiousVision
 import random
 
 class Terrain:
@@ -15,7 +16,13 @@ class Terrain:
     holds a list of collectible resources, and has a 50% chance of having a
     trader. The GameMap uses these costs to charge the player; the terrain
     itself only stores them and prints descriptions.
+
+    Each terrain also decides how far the player can see while standing on
+    it, by naming one of the Vision subclasses in _vision_type.
     """
+
+    # The Vision subclass a player uses while standing here. Subclasses override it.
+    _vision_type: type[Vision] = FarSightVision
 
     def __init__(self, name : str, water_cost : int, movement_cost : int, food_cost : int):
         """
@@ -70,6 +77,11 @@ class Terrain:
     def resources(self) -> list[Item]:
         """The items currently available to collect in this terrain."""
         return self._resources
+
+    @property
+    def vision_type(self) -> type[Vision]:
+        """The Vision subclass a player uses while standing in this terrain."""
+        return self._vision_type
     
     def display_resources(self):
         """Print the names of all resources the player can collect here."""
@@ -137,6 +149,9 @@ class Plains(Terrain):
     Possible resources: River Water, Gold Nugget, and Rabbit.
     """
 
+    # Open ground, so the player can see far
+    _vision_type = FarSightVision
+
     # Resources that can appear in the plains
     _terrain_items = [
         Water("River Water", 2, 3, True),
@@ -177,6 +192,9 @@ class Forest(Terrain):
     Possible resources: Forest Stream, Gold Nugget, and Mushrooms.
     """
 
+    # Trees block some of the view
+    _vision_type = KeenEyedVision
+
     # Resources that can appear in the forest
     _terrain_items = [
         Water("Forest Stream", 2, 2, True),
@@ -214,6 +232,9 @@ class Swamp(Terrain):
 
     Possible resources: Swamp Water, Gold Nugget, and Cranberries.
     """
+
+    # Thick mist hides the sides, so the player can only see the squares ahead
+    _vision_type = FocusedVision
 
     # Resources that can appear in the swamp
     _terrain_items = [
@@ -253,6 +274,9 @@ class Mountain(Terrain):
     Possible resources: Melted Snow, Gold Nugget, and Goat.
     """
 
+    # Steep rock hides almost everything; only straight ahead and to the sides
+    _vision_type = CautiousVision
+
     # Resources that can appear in the mountains
     _terrain_items = [
         Water("Melted Snow", 1, 1, True),
@@ -290,6 +314,9 @@ class Desert(Terrain):
 
     Possible resources: Desert Spring, Gold Nugget, and Cacti.
     """
+
+    # Flat and open, so the player can see far
+    _vision_type = FarSightVision
 
     # Resources that can appear in the desert
     _terrain_items = [
