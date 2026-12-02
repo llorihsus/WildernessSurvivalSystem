@@ -16,7 +16,7 @@ from path import Move
 
 # Only used in type hints, so it is skipped at runtime to avoid a circular import
 if TYPE_CHECKING:
-    from game import Game
+    from WSS import Game
 
 
 TERRAIN_EMOJIS = {
@@ -51,6 +51,15 @@ class Dashboard:
             console: The rich Console to draw on. A new one is made if not given.
         """
         self.console = console if console is not None else Console()
+
+    def full_screen(self):
+        """
+        Use the terminal's alternate screen while the game runs, so each
+        redraw replaces the dashboard at the top instead of scrolling down.
+        Use it in a with block; the normal terminal comes back afterwards.
+        The cursor stays visible so the user can see what they type.
+        """
+        return self.console.screen(hide_cursor=False)
 
     def show(self, game: Game, menu: str | None = None):
         """
