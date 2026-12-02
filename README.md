@@ -11,14 +11,16 @@ pip install rich
 python WSS.py
 ```
 
-You will be asked for a map width, a height, a difficulty (`easy`, `medium`, or `hard`), and the brain that guides the player (`FoodBrain`, `WaterBrain`, or `BalancedBrain`). The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, and the player is shown as 🧍.
+You will be asked for a map width, a height, and a difficulty (`easy`, `medium`, or `hard`). The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, and the player is shown as 🧍.
 
 The game runs one step at a time:
 
-- **Enter**: the brain moves the player one square, or rests if the move costs more than the player has. Anything on the new square is collected.
+- **Enter**: the game picks a brain for what the player needs most, and the brain moves the player one square, or rests if the move costs more than the player has. Anything on the new square is collected.
 - **u**: eat or drink an item from the inventory.
 - **t**: trade with the trader on the player's square.
 - **q**: quit.
+
+Before every move, water and food are measured as a share of their maximum, counting what is in the inventory. If either is below half, the player uses `WaterBrain` or `FoodBrain` to find whichever is lower. Otherwise the player is well supplied and uses `BalancedBrain`, which looks for gold.
 
 You win by reaching the east (right) edge of the map, and lose if you run out of strength, water, or food.
 
@@ -36,8 +38,7 @@ The map uses these emojis:
 
 | File | Contents |
 |------|----------|
-| [WSS.py](WSS.py) | Entry point. Reads the game settings from the user and starts the game. |
-| [game.py](game.py) | `Game`: runs the turns, the trade menu, and the inventory menu. |
+| [WSS.py](WSS.py) | Runs the game. Reads the game settings from the user, and its `Game` class plays the turns, the trade menu, and the inventory menu. |
 | [dashboard.py](dashboard.py) | `Dashboard`: draws the game screen with rich. |
 | [map.py](map.py) | `GameMap`: builds a grid of random terrain weighted by difficulty and handles the player entering, resting on, and collecting from squares. |
 | [terrain.py](terrain.py) | `Terrain` and its subclasses `Plains`, `Forest`, `Swamp`, `Mountain`, `Desert`. |
