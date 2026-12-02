@@ -15,7 +15,6 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
-from collections import deque
 
 from rich.panel import Panel
 
@@ -31,10 +30,29 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 # The player's starting maximums
 MAX_STRENGTH = 10
-MAX_WATER = 20
-MAX_FOOD = 20
 
-MAIN_MENU = "[Enter] next step   [u] use item   [t] trade   [q] quit"
+# The player's max water and food grow with the map's width, so every map
+# size can be crossed, but wider maps still need the player to use items
+# and trade. Harder difficulties have costlier terrain and fewer resources,
+# so they get more supplies per square of width.
+BASE_SUPPLIES = 20
+SUPPLIES_PER_SQUARE = {
+    "easy": 0.5,
+    "medium": 1.0,
+    "hard": 1.8,
+}
+
+# Allowed map sizes. Width decides how long the crossing is: small maps can
+# be crossed on starting supplies alone, while wider maps need the player
+# to use items and trade. Height has little effect on difficulty.
+MIN_WIDTH, MAX_WIDTH = 4, 50
+MIN_HEIGHT, MAX_HEIGHT = 4, 50
+
+MAIN_MENU = "[Enter] next step   [u] use item   [t] trade   [l] full log   [q] quit"
+
+# Lines the terrain prints that the dashboard already shows elsewhere
+REPEATED_LINES = ("Water Cost:", "These are the items you can collect", "- ",
+                  "No resources available")
 
 # Why the game picks each brain, shown in the log when it switches
 BRAIN_REASONS = {
@@ -50,7 +68,7 @@ class Game:
     of recent events. Call run() to play.
     """
 
-    LOG_LENGTH = 10  # how many recent log lines the dashboard shows
+    LOG_TURNS = 1  # how many recent turns the dashboard's log shows (the full log has all)
 
     def __init__(self, game_map: GameMap, player: Player, dashboard: Dashboard | None = None):
         """
@@ -66,7 +84,7 @@ class Game:
         self.console = self.dashboard.console
 
         self.turn = 0
-        self.log: deque[str] = deque(maxlen=self.LOG_LENGTH)
+        self.log: list[tuple[int, str, str]] = []  # (turn, kind, text) for every log line
         self.over = False
         self.won = False
 
@@ -75,26 +93,27 @@ class Game:
     # ------------------------------------------------------------------ #
     def run(self):
         """Play until the player wins, dies, or the user quits."""
-        # Redraw in place on the alternate screen while playing
-        with self.dashboard.full_screen():
-            self.start()
-            while not self.over:
-                self.dashboard.show(self, MAIN_MENU)
-                choice = self.console.input("> ").strip().lower()
-                if choice == "":
-                    self.step()
-                elif choice == "u":
-                    self.use_item_menu()
-                elif choice == "t":
-                    self.trade_menu()
-                elif choice in ("q", "quit", "exit"):
-                    self.add_log("You gave up the journey.")
-                    self.over = True
-                else:
-                    self.add_log(f"'{choice}' isn't an option. Press Enter, u, t, or q.")
+        self.start()
+        while not self.over:
+            # Each redraw clears the screen first, so the dashboard stays at the top
+            self.dashboard.show(self, MAIN_MENU)
+            choice = self.console.input("> ").strip().lower()
+            if choice == "":
+                self.step()
+            elif choice == "u":
+                self.use_item_menu()
+            elif choice == "t":
+                self.trade_menu()
+            elif choice == "l":
+                self.log_menu()
+            elif choice in ("q", "quit", "exit"):
+                self.add_log("You gave up the journey.", "warn")
+                self.over = True
+            else:
+                self.add_log(f"'{choice}' isn't an option. Press Enter, u, t, l, or q.", "warn")
 
-        # Back on the normal screen: show the final state so it stays visible
-        self.console.print(self.dashboard.render(self))
+        # Show the final state; it stays on screen after the game ends
+        self.dashboard.show(self)
         if self.won:
             self.console.print(f"[bold green]You reached the east edge in {self.turn} turns. You survived![/]")
         elif not self.player.is_alive():
@@ -111,14 +130,17 @@ class Game:
     def step(self):
         """
         Take one turn: the brain moves the player one square along its plan,
-        or the player rests if they can't afford the move. Then anything on
-        the square is collected and the traders' clock moves forward.
+        or the player rests if they can't afford the move. Items are only
+        collected when the player enters a square, so resting on a square
+        doesn't collect its repeatable items again. Then the traders' clock
+        moves forward.
         """
+        self.turn += 1
         self._plan()  # may switch to a different brain
         brain = self.player.brain
 
         if brain.path.is_empty():
-            self.add_log("Nothing to head for, so you rest.")
+            self.add_log("Nothing to head for, so you rest.", "warn")
             self._run_and_log(self.game_map.stayed_in_square, self.player)
         else:
             move = brain.path.path[0]
@@ -127,14 +149,13 @@ class Game:
             if self.game_map.can_enter_square(self.player, x, y):
                 brain.make_move()
                 self._run_and_log(self.game_map.square_entered, self.player)
+                self._collect()
             else:
                 terrain = self.game_map.get_terrain(x, y)
-                self.add_log(f"Not enough supplies to enter the {terrain.name}, so you rest.")
+                self.add_log(f"Not enough supplies to enter the {terrain.name}, so you rest.", "warn")
                 self._run_and_log(self.game_map.stayed_in_square, self.player)
 
-        self._collect()
         Trader.advance_turn()
-        self.turn += 1
         self._check_game_over()
         if not self.over:
             self._plan()  # show the plan for the next turn
@@ -145,7 +166,7 @@ class Game:
     def use_item_menu(self):
         """Let the user pick an item from the inventory to eat or drink."""
         if not self.player.inventory:
-            self.add_log("Your inventory is empty.")
+            self.add_log("Your inventory is empty.", "warn")
             return
 
         self.dashboard.show(self, "Type the number of the item to use, or press Enter to go back.")
@@ -153,20 +174,20 @@ class Game:
         if choice == "":
             return
         if not choice.isdigit() or not 1 <= int(choice) <= len(self.player.inventory):
-            self.add_log(f"There is no item number '{choice}'.")
+            self.add_log(f"There is no item number '{choice}'.", "warn")
             return
 
         water, food = self.player.curr_water, self.player.curr_food
         item = self.player.use_item(int(choice) - 1)
         self.add_log(f"Used {item.name}: water {water} -> {self.player.curr_water}, "
-                     f"food {food} -> {self.player.curr_food}.")
+                     f"food {food} -> {self.player.curr_food}.", "item")
 
     def trade_menu(self):
         """Haggle with the trader on the player's square until a deal or walking away."""
         terrain = self.game_map.get_terrain(*self.player.get_curr_location())
         trader = terrain.trader
         if trader is None:
-            self.add_log("There is no trader on this square.")
+            self.add_log("There is no trader on this square.", "warn")
             return
 
         counter = None  # the trader's counter-offer, while one is on the table
@@ -185,7 +206,7 @@ class Game:
             if choice in ("", "r", "reject", "back"):
                 if counter is not None:
                     self.player.reject_trade()
-                    self.add_log("You walked away from the trader.")
+                    self.add_log("You walked away from the trader.", "trade")
                 return
 
             if choice in ("a", "accept") and counter is not None:
@@ -208,16 +229,37 @@ class Game:
 
             # Accepted, rejected, or unavailable: the negotiation is over
             if response.accepted:
-                self.add_log(f"Trade done: {response.offer}.")
-            self.add_log(f'Trader: "{response.message}"')
+                self.add_log(f"Trade done: {response.offer}.", "trade")
+            self.add_log(f'Trader: "{response.message}"', "trade")
             return
+
+    def log_menu(self):
+        """
+        Show every log line since the game started, grouped by turn. It is
+        printed as normal terminal text, so the user can scroll through it.
+        """
+        self.dashboard.show_full_log(self)
+        self.console.input("Press Enter to go back to the dashboard. ")
 
     # ------------------------------------------------------------------ #
     # Helpers
     # ------------------------------------------------------------------ #
-    def add_log(self, line: str):
-        """Add a line to the log shown on the dashboard."""
-        self.log.append(line)
+    def add_log(self, line: str, kind: str = "info"):
+        """
+        Add a line to the log, tagged with the current turn.
+
+        Args:
+            line: The text to show.
+            kind: What the line is about, which sets its color and marker on
+                the dashboard: "move", "story", "found", "item", "trade",
+                "brain", "warn", or "info".
+        """
+        self.log.append((self.turn, kind, line))
+
+    def recent_log(self) -> list[tuple[int, str, str]]:
+        """The log lines from the latest LOG_TURNS turns, shown on the dashboard."""
+        turns = sorted({turn for turn, _, _ in self.log})[-self.LOG_TURNS:]
+        return [entry for entry in self.log if entry[0] in turns]
 
     def _plan(self):
         """
@@ -228,7 +270,7 @@ class Game:
         brain_type = choose_brain_type(self.player)
         if type(self.player.brain) is not brain_type:
             self.player.set_brain(brain_type(self.player))
-            self.add_log(f"Switched to {brain_type.__name__}: {BRAIN_REASONS[brain_type]}.")
+            self.add_log(f"Switched to {brain_type.__name__}: {BRAIN_REASONS[brain_type]}.", "brain")
 
         brain = self.player.brain
         if brain.get_path().is_empty():
@@ -241,10 +283,10 @@ class Game:
         self.game_map.collect_items(self.player)
 
         for item in self.player.inventory[items_before:]:
-            self.add_log(f"Collected {item.name}.")
+            self.add_log(f"Collected {item.name}.", "found")
         gold_found = self.player.curr_gold - gold_before
         if gold_found:
-            self.add_log(f"Found {gold_found} gold.")
+            self.add_log(f"Found {gold_found} gold.", "found")
 
     def _check_game_over(self):
         """End the game if the player died or reached the east edge."""
@@ -256,28 +298,35 @@ class Game:
 
     def _run_and_log(self, action, *args):
         """
-        Run a map action and put anything it prints (such as the terrain
-        descriptions) into the log instead of the terminal.
+        Run a map action and put the terrain's descriptions into the log
+        instead of the terminal.
+
+        Costs and item lists are left out because the dashboard already
+        shows them in the "This square" panel. The "You have entered" or
+        "You have decided to stay" line is logged as a move, and the rest
+        of the description as story text.
         """
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             action(*args)
         for line in output.getvalue().splitlines():
             line = line.strip()
-            if line:
-                self.add_log(line)
+            if not line or line.startswith(REPEATED_LINES):
+                continue
+            kind = "move" if line.startswith(("You have entered", "You have decided to stay")) else "story"
+            self.add_log(line, kind)
 
 
-def get_dimension(name):
-    """Ask the user for a positive map dimension."""
+def get_dimension(name, minimum, maximum):
+    """Ask the user for a map dimension between minimum and maximum."""
     while True:
         try:
-            value = int(input(f"Enter map {name}: "))
+            value = int(input(f"Enter map {name} ({minimum}-{maximum}): "))
 
-            if value > 0:
+            if minimum <= value <= maximum:
                 return value
 
-            print(f"{name.capitalize()} must be greater than zero.")
+            print(f"{name.capitalize()} must be between {minimum} and {maximum}.")
 
         except ValueError:
             print(f"Please enter a whole number for the map {name}.")
@@ -295,16 +344,32 @@ def get_difficulty():
         print("Please enter easy, medium, or hard.")
 
 
+def starting_supplies(width, difficulty):
+    """
+    The player's max water and food for a map of this width and difficulty.
+
+    Args:
+        width: Number of squares the player has to cross.
+        difficulty: "easy", "medium", or "hard".
+
+    Returns:
+        BASE_SUPPLIES plus SUPPLIES_PER_SQUARE for the difficulty times the
+        width, rounded to a whole number.
+    """
+    return round(BASE_SUPPLIES + SUPPLIES_PER_SQUARE[difficulty] * width)
+
+
 def main():
     """Set up and run the Wilderness Survival System."""
     print("Welcome to the Wilderness Survival System")
 
-    width = get_dimension("width")
-    height = get_dimension("height")
+    width = get_dimension("width", MIN_WIDTH, MAX_WIDTH)
+    height = get_dimension("height", MIN_HEIGHT, MAX_HEIGHT)
     difficulty = get_difficulty()
 
     game_map = GameMap(width, height, difficulty)
-    player = Player(MAX_STRENGTH, MAX_WATER, MAX_FOOD)
+    supplies = starting_supplies(width, difficulty)
+    player = Player(MAX_STRENGTH, supplies, supplies)
 
     Game(game_map, player).run()
 
