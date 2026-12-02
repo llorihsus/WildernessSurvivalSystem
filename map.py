@@ -228,7 +228,8 @@ class GameMap:
         Give the player every resource on their current square.
 
         Gold is added straight to the player's gold; water and food go
-        into the player's inventory. Repeat-bonus items stay on the square.
+        into the player's inventory, where they can be used later with
+        use_item. Repeat-bonus items stay on the square.
 
         Args:
             player: The player collecting the items.
