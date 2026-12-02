@@ -21,6 +21,7 @@ class Path:
     """
 
     _path : deque[Move]
+    _step_costs : deque[tuple[int, int, int]]  # (movement, water, food) for each step in _path
 
     _total_movement_cost : int
     _total_water_cost : int
@@ -29,6 +30,7 @@ class Path:
     def __init__(self):
         """Create an empty path with all costs set to zero."""
         self._path = deque()
+        self._step_costs = deque()
         self._total_movement_cost = 0
         self._total_water_cost = 0
         self._total_food_cost = 0
@@ -62,6 +64,26 @@ class Path:
             food_cost: The food cost of the square the step enters.
         """
         self._path.append(move)
+        self._step_costs.append((movement_cost, water_cost, food_cost))
         self._total_movement_cost += movement_cost
         self._total_water_cost += water_cost
         self._total_food_cost += food_cost
+
+    def is_empty(self) -> bool:
+        """True if there are no steps left in the path."""
+        return len(self._path) == 0
+
+    def next_step(self) -> Move:
+        """Remove and return the first move, taking its costs off the totals.
+
+        Returns:
+            The next move the player should take.
+
+        Raises:
+            IndexError: If the path has no steps left.
+        """
+        movement_cost, water_cost, food_cost = self._step_costs.popleft()
+        self._total_movement_cost -= movement_cost
+        self._total_water_cost -= water_cost
+        self._total_food_cost -= food_cost
+        return self._path.popleft()
