@@ -31,6 +31,14 @@ class GameMap:
         "hard": (0.15, 0.35),   # 15% Plains, 20% Forest, 65% Swamp/Desert/Mountain
     }
 
+    # Chance that each of a square's possible resources appears, so harder
+    # difficulties have fewer supplies lying around.
+    RESOURCE_CHANCE = {
+        "easy": 0.5,
+        "medium": 0.35,
+        "hard": 0.2,
+    }
+
     def __init__(self, width : int, height : int, difficulty : str):
         """
         Create a map filled with random terrain weighted by difficulty.
@@ -71,7 +79,8 @@ class GameMap:
 
         Each square is picked using the TERRAIN_WEIGHTS for the difficulty.
         Harder difficulties have fewer Plains and Forest squares and more
-        Swamp, Desert, and Mountain squares.
+        Swamp, Desert, and Mountain squares, and each square's resources
+        appear with the difficulty's RESOURCE_CHANCE.
 
         Args:
             width: Number of squares in each row.
@@ -84,15 +93,16 @@ class GameMap:
         squares = [[None for _ in range(width)] for _ in range(height)]
 
         plain_cutoff, forest_cutoff = GameMap.TERRAIN_WEIGHTS[difficulty]
+        chance = GameMap.RESOURCE_CHANCE[difficulty]
         for row in range(height):
             for column in range(width):
                 random_value = random.random()
                 if random_value < plain_cutoff:
-                    terrain = Plains()
+                    terrain = Plains(chance)
                 elif random_value < forest_cutoff:
-                    terrain = Forest()
+                    terrain = Forest(chance)
                 else:
-                    terrain = random.choice([Swamp, Desert, Mountain])()
+                    terrain = random.choice([Swamp, Desert, Mountain])(chance)
 
                 squares[row][column] = terrain
 
@@ -155,7 +165,8 @@ class GameMap:
         """
         Check whether the player has enough supplies to rest on their square.
 
-        Staying costs half the normal water and food cost and no movement points.
+        Staying costs half the normal water and food cost (rounded up) and no
+        movement points.
 
         Args:
             player: The player who wants to rest.
@@ -164,9 +175,9 @@ class GameMap:
             True if the player has enough water and food to rest; otherwise False.
         """
         terrain = self.get_terrain(player.curr_x, player.curr_y)
-        if player.curr_water < terrain.water_cost * 1/2:
+        if player.curr_water < terrain.rest_water_cost:
             return False
-        if player.curr_food < terrain.food_cost * 1/2:
+        if player.curr_food < terrain.rest_food_cost:
             return False
 
         return True
@@ -198,17 +209,18 @@ class GameMap:
         """
         Let the player rest on their current square for a turn.
 
-        Resting costs half the square's water and food cost (rounded down)
-        and gives back 2 movement points.
+        Resting costs half the square's water and food cost (rounded up),
+        so it always costs at least 1 of each, and gives back 2 movement
+        points.
 
         Args:
             player: The player who is resting.
         """
         terrain = self.get_terrain(player.curr_x, player.curr_y)
         terrain.stayed_in_terrain()
-        # Resting costs half of the supplies (rounded down) and recovers movement
-        player.change_curr_water(-int(terrain.water_cost * 1/2))
-        player.change_curr_food(-int(terrain.food_cost * 1/2))
+        # Resting costs half of the supplies (rounded up) and recovers movement
+        player.change_curr_water(-terrain.rest_water_cost)
+        player.change_curr_food(-terrain.rest_food_cost)
         player.change_move_pts(2)
 
     def spawn_player(self, player : Player):
