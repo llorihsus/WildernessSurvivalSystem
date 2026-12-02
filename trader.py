@@ -558,7 +558,7 @@ class _DemoPlayer:
                 f"{self.curr_food}/{self.max_food} food.")
 
 
-def _parse_bundle(text: str) -> Bundle:
+def parse_bundle(text: str) -> Bundle:
     """Turn text like '2 food and 1 gold' into a Bundle."""
     tokens = [t for t in text.replace(",", " ").replace("+", " ").split() if t.lower() != "and"]
     if not tokens or len(tokens) % 2:
@@ -576,12 +576,12 @@ def _parse_bundle(text: str) -> Bundle:
     return Bundle(**amounts)
 
 
-def _parse_offer(text: str) -> TradeOffer:
+def parse_offer(text: str) -> TradeOffer:
     """Turn text like '2 food and 1 gold for 3 water' into a TradeOffer."""
     parts = text.lower().split(" for ")
     if len(parts) != 2:
         raise ValueError("Write an offer like: 2 food and 1 gold for 3 water")
-    return TradeOffer(_parse_bundle(parts[0]), _parse_bundle(parts[1]))
+    return TradeOffer(parse_bundle(parts[0]), parse_bundle(parts[1]))
 
 
 def _play_interactively():
@@ -630,7 +630,7 @@ def _play_interactively():
             response = trader.accept_counter_offer(player)
         else:
             try:
-                response = trader.trade(player, _parse_offer(command))
+                response = trader.trade(player, parse_offer(command))
             except ValueError as error:
                 print(f"  Sorry, I didn't understand that. {error}")
                 print("  (Or type accept, next, or quit.)\n")
