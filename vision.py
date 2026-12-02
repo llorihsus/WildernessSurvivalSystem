@@ -350,28 +350,58 @@ class Vision:
 
         return self.vision_path
 
-    def step_east(self) -> Path:
+    def path_to(self, x: int, y: int) -> Path:
         """
-        Return a one-step path east (E, NE, or SE) into the cheapest visible
-        square, used when there is nothing in sight to head for.
+        Return the best path to the square at (x, y), if it is visible.
 
         Returns:
-            A path with one step, or an empty path if no square to the east
-            is visible.
+            A path ending on (x, y), or an empty path if the square is out
+            of view or is the player's own square.
+        """
+        if not self._can_see(x, y):
+            self.vision_path = Path()
+            return self.vision_path
+
+        target = self.vision_map.get_terrain(x, y)
+        self.vision_path = self._closest(lambda terrain: terrain is target)
+        return self.vision_path
+
+    def step_toward(self, goal_x: int, goal_y: int) -> Path:
+        """
+        Return a one-step path into the visible square that gets closest to
+        (goal_x, goal_y), used when there is nothing in sight to head for.
+
+        Distance is the number of moves still needed: the larger of the
+        columns left to cross and the rows left to cover, since NE and SE
+        moves cover a column and a row at once. Ties go to the cheaper
+        terrain, then to moving straight east.
+
+        If no neighboring square is visible (for example FocusedVision on
+        the last column, where every square it can see is off the map), the
+        player feels their way into any neighboring square on the map.
+
+        Returns:
+            A path with one step, or an empty path if the player has no
+            neighboring square on the map.
         """
         player_x, player_y = self.player_pos
 
-        # (movement cost, prefer straight east, move) for each visible square to the east
+        def on_map(x, y):
+            return 0 <= x < self.vision_map.width and 0 <= y < self.vision_map.height
+
+        neighbors = [(move, player_x + move.value[0], player_y + move.value[1]) for move in Move]
+        visible = [(move, x, y) for move, x, y in neighbors if self._can_see(x, y)]
+        candidates = visible or [(move, x, y) for move, x, y in neighbors if on_map(x, y)]
+
         options = []
-        for move in (Move.E, Move.NE, Move.SE):
-            x, y = player_x + move.value[0], player_y + move.value[1]
-            if self._can_see(x, y):
-                terrain = self.vision_map.get_terrain(x, y)
-                options.append((terrain.movement_cost, move != Move.E, move, terrain))
+        for move, x, y in candidates:
+            terrain = self.vision_map.get_terrain(x, y)
+            distance = max(goal_x - x, abs(goal_y - y))
+            options.append((distance, terrain.movement_cost, move != Move.E, move, terrain))
 
         result = Path()
         if options:
-            _, _, move, terrain = min(options, key=lambda option: option[:2])
+            *_, move, terrain = min(options, key=lambda option: option[:3])
             result.add_step(move, terrain.movement_cost, terrain.water_cost, terrain.food_cost)
 
         self.vision_path = result
