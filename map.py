@@ -56,6 +56,9 @@ class GameMap:
 
         self.__squares : list[list[Terrain]] = GameMap.populate(width, height, difficulty)
 
+        # The goal is one square on a random row of the last column
+        self.__goal = (width - 1, random.randrange(height))
+
     # Read only access to private attributes
     @property
     def width(self) -> int:
@@ -71,6 +74,15 @@ class GameMap:
     def difficulty(self) -> str:
         """The difficulty the map was built with."""
         return self.__difficulty
+
+    @property
+    def goal(self) -> tuple[int, int]:
+        """The (x, y) of the goal square, on the last column."""
+        return self.__goal
+
+    def is_goal(self, x: int, y: int) -> bool:
+        """True if (x, y) is the goal square."""
+        return (x, y) == self.__goal
 
     @staticmethod
     def populate(width, height, difficulty):
@@ -225,14 +237,14 @@ class GameMap:
 
     def spawn_player(self, player : Player):
         """
-        Place the player in the middle of the map's left edge and enter
-        that square.
+        Place the player on a random row of the map's first column and
+        enter that square.
 
         Args:
             player: The player to place on the map.
         """
         player.curr_x = 0
-        player.curr_y = self.__height // 2
+        player.curr_y = random.randrange(self.__height)
         self.square_entered(player)
 
     def collect_items(self, player : Player):
