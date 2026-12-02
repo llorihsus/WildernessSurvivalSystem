@@ -14,6 +14,7 @@ every action.
 from __future__ import annotations
 import contextlib
 import io
+import shutil
 import sys
 
 from rich.panel import Panel
@@ -45,10 +46,12 @@ SUPPLIES_PER_SQUARE = {
 # Allowed map sizes. Width decides how long the crossing is: small maps can
 # be crossed on starting supplies alone, while wider maps need the player
 # to use items and trade. Height has little effect on difficulty.
-MIN_WIDTH, MAX_WIDTH = 4, 50
-MIN_HEIGHT, MAX_HEIGHT = 4, 50
+# A 20-wide map makes the dashboard about 120 columns wide, so the largest
+# maps need a wide (or maximized) terminal; main() warns when it is too narrow.
+MIN_WIDTH, MAX_WIDTH = 4, 20
+MIN_HEIGHT, MAX_HEIGHT = 4, 20
 
-MAIN_MENU = "[Enter] next step   [u] use item   [t] trade   [l] full log   [q] quit"
+MAIN_MENU = "[Enter] next step   [u] use item   [t] trade   [l] full log   [r] restart   [q] quit"
 
 # Lines the terrain prints that the dashboard already shows elsewhere
 REPEATED_LINES = ("Water Cost:", "These are the items you can collect", "- ",
@@ -82,18 +85,57 @@ class Game:
         self.player = player
         self.dashboard = dashboard if dashboard is not None else Dashboard()
         self.console = self.dashboard.console
+        self._reset_state()
 
+    def _reset_state(self):
+        """Set the turn counter, log, and progress back to the start of a game."""
         self.turn = 0
         self.log: list[tuple[int, str, str]] = []  # (turn, kind, text) for every log line
         self.over = False
         self.won = False
+        self.quit = False           # set when the user chooses to quit
+        self.goal_in_sight = False  # set once the goal first comes into view
+        self.trail: set[tuple[int, int]] = set()  # every square the player has stood on
+
+    def restart(self):
+        """
+        Start a new game on a newly generated map with the same width,
+        height, and difficulty, and a new player with the same maximums.
+        """
+        old_map, old_player = self.game_map, self.player
+        self.game_map = GameMap(old_map.width, old_map.height, old_map.difficulty)
+        self.player = Player(old_player.max_strength, old_player.max_water, old_player.max_food)
+        self._reset_state()
+        self.start()
 
     # ------------------------------------------------------------------ #
     # Main loop
     # ------------------------------------------------------------------ #
     def run(self):
-        """Play until the player wins, dies, or the user quits."""
+        """
+        Play until the user quits. When a game ends, the user can play again
+        on a new map of the same size, or quit.
+        """
         self.start()
+        while True:
+            self._play()
+
+            # Show the final state; it stays on screen after the game ends
+            self.dashboard.show(self)
+            if self.won:
+                self.console.print(f"[bold green]You reached the goal in {self.turn} turns. You survived![/]")
+            elif not self.player.is_alive():
+                self.console.print(f"[bold red]You ran out of supplies on turn {self.turn}. Game over.[/]")
+            if self.quit:
+                return
+
+            again = self.console.input("Press [bold]r[/] to play again on a new map, or Enter to quit: ")
+            if again.strip().lower() != "r":
+                return
+            self.restart()
+
+    def _play(self):
+        """Take turns and handle the menu until the game is over."""
         while not self.over:
             # Each redraw clears the screen first, so the dashboard stays at the top
             self.dashboard.show(self, MAIN_MENU)
@@ -106,23 +148,27 @@ class Game:
                 self.trade_menu()
             elif choice == "l":
                 self.log_menu()
+            elif choice == "r":
+                self.restart_menu()
             elif choice in ("q", "quit", "exit"):
                 self.add_log("You gave up the journey.", "warn")
                 self.over = True
+                self.quit = True
             else:
-                self.add_log(f"'{choice}' isn't an option. Press Enter, u, t, l, or q.", "warn")
+                self.add_log(f"'{choice}' isn't an option. Press Enter, u, t, l, r, or q.", "warn")
 
-        # Show the final state; it stays on screen after the game ends
-        self.dashboard.show(self)
-        if self.won:
-            self.console.print(f"[bold green]You reached the east edge in {self.turn} turns. You survived![/]")
-        elif not self.player.is_alive():
-            self.console.print(f"[bold red]You ran out of supplies on turn {self.turn}. Game over.[/]")
+    def restart_menu(self):
+        """Ask before restarting, since the current game's progress is lost."""
+        self.dashboard.show(self, "Restart on a new map? Your progress in this game will be lost.")
+        answer = self.console.input("Type y to restart, or press Enter to keep playing: ")
+        if answer.strip().lower() in ("y", "yes"):
+            self.restart()
 
     def start(self):
         """Place the player on the map and collect what is on the first square."""
         Trader.reset_clock()
         self._run_and_log(self.game_map.spawn_player, self.player)
+        self.trail.add(self.player.get_curr_location())
         self._collect()
         self._plan()
         self._check_game_over()
@@ -148,6 +194,7 @@ class Game:
             y = self.player.curr_y + move.value[1]
             if self.game_map.can_enter_square(self.player, x, y):
                 brain.make_move()
+                self.trail.add(self.player.get_curr_location())
                 self._run_and_log(self.game_map.square_entered, self.player)
                 self._collect()
             else:
@@ -173,12 +220,15 @@ class Game:
         choice = self.console.input("use> ").strip()
         if choice == "":
             return
-        if not choice.isdigit() or not 1 <= int(choice) <= len(self.player.inventory):
+        # The numbers match the inventory panel, where identical items are grouped
+        groups = self.player.inventory_groups()
+        if not choice.isdigit() or not 1 <= int(choice) <= len(groups):
             self.add_log(f"There is no item number '{choice}'.", "warn")
             return
 
         water, food = self.player.curr_water, self.player.curr_food
-        item = self.player.use_item(int(choice) - 1)
+        chosen, _ = groups[int(choice) - 1]
+        item = self.player.use_item_named(chosen.name)
         self.add_log(f"Used {item.name}: water {water} -> {self.player.curr_water}, "
                      f"food {food} -> {self.player.curr_food}.", "item")
 
@@ -263,9 +313,12 @@ class Game:
 
     def _plan(self):
         """
-        Pick the brain that fits what the player needs most right now, then
-        ask it for a path. If it has nothing to head for, take one step east
-        toward the goal instead.
+        Decide the player's path for the next move.
+
+        Pick the brain that fits what the player needs most right now. If
+        the goal square is in view, head straight for it, since reaching it
+        wins. Otherwise follow the brain's path, and if the brain has
+        nothing to head for, take one step toward the goal.
         """
         brain_type = choose_brain_type(self.player)
         if type(self.player.brain) is not brain_type:
@@ -273,8 +326,17 @@ class Game:
             self.add_log(f"Switched to {brain_type.__name__}: {BRAIN_REASONS[brain_type]}.", "brain")
 
         brain = self.player.brain
-        if brain.get_path().is_empty():
-            brain.path = self.player.vision_scope.step_east()
+        vision = self.player.vision_scope
+        goal_x, goal_y = self.game_map.goal
+
+        path_to_goal = vision.path_to(goal_x, goal_y)
+        if not path_to_goal.is_empty():
+            if not self.goal_in_sight:
+                self.add_log("You can see the goal! Heading straight for it.", "brain")
+                self.goal_in_sight = True
+            brain.path = path_to_goal
+        elif brain.get_path().is_empty():
+            brain.path = vision.step_toward(goal_x, goal_y)
 
     def _collect(self):
         """Collect everything on the player's square and log what was found."""
@@ -289,10 +351,10 @@ class Game:
             self.add_log(f"Found {gold_found} gold.", "found")
 
     def _check_game_over(self):
-        """End the game if the player died or reached the east edge."""
+        """End the game if the player died or reached the goal square."""
         if not self.player.is_alive():
             self.over = True
-        elif self.player.curr_x == self.game_map.width - 1:
+        elif self.game_map.is_goal(*self.player.get_curr_location()):
             self.over = True
             self.won = True
 
@@ -366,6 +428,15 @@ def main():
     width = get_dimension("width", MIN_WIDTH, MAX_WIDTH)
     height = get_dimension("height", MIN_HEIGHT, MAX_HEIGHT)
     difficulty = get_difficulty()
+
+    # Lines wider than the terminal wrap and break the map's grid
+    needed = Dashboard.columns_needed(width)
+    columns = shutil.get_terminal_size().columns
+    if columns < needed:
+        print(f"Note: a {width}-wide map needs a terminal about {needed} columns wide, "
+              f"and yours is {columns}. Widen or maximize the terminal, or use a "
+              f"smaller font, so the map lines up.")
+        input("Press Enter to start. ")
 
     game_map = GameMap(width, height, difficulty)
     supplies = starting_supplies(width, difficulty)
