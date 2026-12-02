@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, override
 
+from item import Food, Water
 from path import Path
 
 # Only used in type hints, so they are skipped at runtime to avoid a circular import
@@ -196,3 +197,34 @@ class BalancedBrain(Brain):
             self.path = vision.closest_gold()
 
         return self.path
+
+
+# How low (as a share of the maximum) water or food has to be before the
+# player goes looking for it instead of exploring for gold
+NEED_THRESHOLD = 0.5
+
+
+def choose_brain_type(player: Player) -> type[Brain]:
+    """
+    Pick the brain for the player's next move based on what they need most.
+
+    Water and food are measured as a share of their maximum, counting what
+    the player is carrying in the inventory. If either is below
+    NEED_THRESHOLD, the player looks for whichever is lower (water first on
+    a tie). Otherwise the player is well supplied and uses BalancedBrain.
+
+    Args:
+        player: The player about to move.
+
+    Returns:
+        FoodBrain, WaterBrain, or BalancedBrain.
+    """
+    carried_water = sum(item.bonus for item in player.inventory if isinstance(item, Water))
+    carried_food = sum(item.bonus for item in player.inventory if isinstance(item, Food))
+
+    water_share = (player.curr_water + carried_water) / player.max_water
+    food_share = (player.curr_food + carried_food) / player.max_food
+
+    if min(water_share, food_share) >= NEED_THRESHOLD:
+        return BalancedBrain
+    return WaterBrain if water_share <= food_share else FoodBrain
