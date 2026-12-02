@@ -4,13 +4,25 @@ A text-based wilderness survival game written in Python for CS 3560 (Object-Orie
 
 ## Running the game
 
-Requires Python 3. There are no third-party dependencies.
+Requires Python 3.12 or newer and the [rich](https://github.com/Textualize/rich) library, which draws the dashboard.
 
 ```bash
+pip install rich
 python WSS.py
 ```
 
-You will be asked for a map width, a height, and a difficulty (`easy`, `medium`, or `hard`). The game then generates the map and prints it using emojis:
+You will be asked for a map width, a height, a difficulty (`easy`, `medium`, or `hard`), and the brain that guides the player (`FoodBrain`, `WaterBrain`, or `BalancedBrain`). The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, and the player is shown as 🧍.
+
+The game runs one step at a time:
+
+- **Enter**: the brain moves the player one square, or rests if the move costs more than the player has. Anything on the new square is collected.
+- **u**: eat or drink an item from the inventory.
+- **t**: trade with the trader on the player's square.
+- **q**: quit.
+
+You win by reaching the east (right) edge of the map, and lose if you run out of strength, water, or food.
+
+The map uses these emojis:
 
 | Terrain  | Emoji |
 |----------|-------|
@@ -24,12 +36,17 @@ You will be asked for a map width, a height, and a difficulty (`easy`, `medium`,
 
 | File | Contents |
 |------|----------|
-| [WSS.py](WSS.py) | Entry point. Reads the map settings from the user and displays the map. |
-| [map.py](map.py) | `GameMap`: builds a grid of random terrain weighted by difficulty. |
+| [WSS.py](WSS.py) | Entry point. Reads the game settings from the user and starts the game. |
+| [game.py](game.py) | `Game`: runs the turns, the trade menu, and the inventory menu. |
+| [dashboard.py](dashboard.py) | `Dashboard`: draws the game screen with rich. |
+| [map.py](map.py) | `GameMap`: builds a grid of random terrain weighted by difficulty and handles the player entering, resting on, and collecting from squares. |
 | [terrain.py](terrain.py) | `Terrain` and its subclasses `Plains`, `Forest`, `Swamp`, `Mountain`, `Desert`. |
 | [item.py](item.py) | `Item` and its subclasses `Food`, `Water`, `Gold`. |
 | [trader.py](trader.py) | `Trader` and its subclasses `GrumpyTrader`, `FickleTrader`, `FriendlyTrader`, plus the trade data types. |
-| [player.py](player.py) | `Player`: the player's name, inventory, and stats. |
+| [player.py](player.py) | `Player`: the player's stats, inventory, position, brain, vision, and trades. |
+| [brain.py](brain.py) | `Brain` and its subclasses `FoodBrain`, `WaterBrain`, `BalancedBrain`, which choose the player's path. |
+| [vision.py](vision.py) | `Vision` and its subclasses `FocusedVision`, `CautiousVision`, `KeenEyedVision`, `FarSightVision`, which decide what the player can see and find paths. |
+| [path.py](path.py) | `Path` and `Move`: a list of moves and their total costs. |
 
 ## How it works
 
@@ -55,11 +72,20 @@ Entering a square costs water, food, and movement points. Staying in a square to
 | Desert   | 3 | 2 | 2 |
 | Mountain | 3 | 3 | 4 |
 
-Each square can hold up to three resources (one water source, one gold nugget, one food), and each has a 50% chance to appear. Gold is removed once collected. Repeatable resources, such as River Water, stay in the square so the player can collect them again.
+Each square can hold up to three resources (one water source, one gold nugget, one food), and each has a 50% chance to appear. Gold is added to the player's gold and removed from the square. Food and water go into the inventory to be eaten or drunk later. Repeatable resources, such as River Water, stay in the square so the player can collect them again.
+
+The terrain also decides how far the player can see while standing on it:
+
+| Terrain        | Vision           | Visible squares |
+|----------------|------------------|-----------------|
+| Plains, Desert | `FarSightVision` | 2 north, 2 south, 2 east |
+| Forest         | `KeenEyedVision` | 1 north, 1 south, 2 east |
+| Swamp          | `FocusedVision`  | Northeast, east, and southeast only |
+| Mountain       | `CautiousVision` | North, east, and south only |
 
 ### Traders
 
-Every square has a trader who swaps gold, water, and food. All traders look the same to the player, but each type has a different personality:
+Half of the squares have a trader, who sells water and food. The player pays with gold, water, food, or a mix; traders never give out gold. All traders look the same to the player, but each type has a different personality:
 
 - **Trader**: asks for a small profit on every trade and makes a few counter-offers before giving up.
 - **GrumpyTrader**: wants a large margin, has little patience, and walks away from lowball offers.
@@ -70,4 +96,4 @@ A trader who has made a deal, or who has lost patience, won't trade again for a 
 
 ## Status
 
-Work in progress. Map generation and display, terrain, items, and traders are in place. The player and the main game loop (movement, collecting, trading) are still being built.
+Playable. The map, terrain, items, traders, player, brains, vision, and the dashboard game loop are in place.
