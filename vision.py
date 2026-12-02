@@ -8,16 +8,15 @@ from item import Food, Water, Gold
 # Only used in type hints, so they are skipped at runtime to avoid a circular import
 if TYPE_CHECKING:
     from map import GameMap
-    from player import Player
     from terrain import Terrain
 
 def _has_item(terrain: Terrain, item_type: type) -> bool:
     return any(
-        isinstance(resource, item_type) for resource in terrain.resources()
+        isinstance(resource, item_type) for resource in terrain.resources
     )
 
 def _has_trader(terrain: Terrain) -> bool:
-    return terrain.trader() is not None
+    return terrain.trader is not None
 
 class Vision:
     neighboring_squares: tuple[int, int, int]               # number of squares visible to the [north, south, east]
@@ -28,15 +27,17 @@ class Vision:
     vision: list[list[Terrain]]                             # 2D array representation of current vision w/ visible terrain
     has_items: list[tuple[tuple[int, int], int]]            # [has_item square's x,y coords, distance]
 
-    def __init__(self, neighboring_squares: tuple[int, int, int], game_map: GameMap, player: Player):
+    def __init__(self, neighboring_squares: tuple[int, int, int], game_map: GameMap):
+        """
+        Create a vision for the given map. Call update_vision with the
+        player's position before searching for anything.
+        """
         self.neighboring_squares = neighboring_squares      # [north, south, east]
-        self.player_pos = (player.curr_x, player.curr_y)
+        self.player_pos = (0, 0)
         self.vision_map = game_map
         self.vision = []
         self.has_items = []
         self.vision_path = Path()
-
-        self.update_vision(*self.player_pos)
 
     def update_vision(self, curr_x: int, curr_y: int):
         """
@@ -100,11 +101,11 @@ class Vision:
             -range_north <= dy <= range_south
         )
 
-        on_map = {
+        on_map = (
             0 <= x < self.vision_map.width
             and
             0 <= y < self.vision_map.height
-        }
+        )
 
         return in_range and (dx, dy) in self.visible_offsets and on_map
 
@@ -170,7 +171,7 @@ class Vision:
 
                 terrain = self.vision_map.get_terrain(*next_square)
 
-                new_priority = (moves + 1, cost + terrain.movement_cost())
+                new_priority = (moves + 1, cost + terrain.movement_cost)
 
                 # keep the route if cheaper than previous route
                 if (next_square not in best or new_priority < best[next_square]):
@@ -216,9 +217,9 @@ class Vision:
 
             result.add_step(
                 move,
-                terrain.movement_cost(),
-                terrain.water_cost(),
-                terrain.food_cost()
+                terrain.movement_cost,
+                terrain.water_cost,
+                terrain.food_cost
             )
 
         self.vision_path = result
@@ -330,20 +331,12 @@ class Vision:
         """
 
         player_x, player_y = self.player_pos
-        range_north, range_south, range_east = self.neighboring_squares
 
+        # Only squares the player can actually see, not counting their own square
         visible_terrains = [
-            self.vision_map.get_terrain(x, y)
-
-            for y in range(
-                max(player_y - range_north, 0),
-                min(player_y + range_south, self._vision_map.height - 1) + 1
-            )
-
-            for x in range(
-                player_x,
-                min(player_x + range_east, self.vision_map.width - 1) + 1
-            )
+            self.vision_map.get_terrain(player_x + dx, player_y + dy)
+            for dx, dy in self.visible_offsets
+            if (dx, dy) != (0, 0) and self._can_see(player_x + dx, player_y + dy)
         ]
 
         if not visible_terrains:
@@ -352,7 +345,7 @@ class Vision:
         least_movement_cost = min(terrain.movement_cost for terrain in visible_terrains)
 
         self.vision_path = self._closest(
-            lambda terrain: terrain.movement_cost() == least_movement_cost
+            lambda terrain: terrain.movement_cost == least_movement_cost
         )
 
         return self.vision_path
@@ -363,14 +356,14 @@ class FocusedVision(Vision):
     A subclass of Vision that only sees 1 north, 1 south, and 1 east of the player. 
     """
 
-    def __init__(self, game_map: GameMap, player: Player):
+    def __init__(self, game_map: GameMap):
         self.visible_offsets = {
             (0, 0),     # player's square
             (1, -1),    # northeast (b/c south is +, while north is -)
             (1, 0),     # east
             (1, 1)      # southeast
         }
-        super().__init__((1, 1, 1), game_map, player)
+        super().__init__((1, 1, 1), game_map)
 
 
 class CautiousVision(Vision):
@@ -378,27 +371,27 @@ class CautiousVision(Vision):
     A subclass of Vision that only sees 1 north, 1 south, and 1 east of the player. 
     """
 
-    def __init__(self, game_map: GameMap, player: Player):
+    def __init__(self, game_map: GameMap):
         self.visible_offsets = {
             (0, 0),     # player's square
             (0, -1),    # north
             (1, 0),     # east
             (0, 1)      # south
         }
-        super().__init__((1, 1, 1), game_map, player)
+        super().__init__((1, 1, 1), game_map)
 
 class KeenEyedVision(Vision):
     """
     A subclass of Vision that sees 1 north, 1 south, and 2 east of the player. 
     """
 
-    def __init__(self, game_map: GameMap, player: Player):
+    def __init__(self, game_map: GameMap):
         self.visible_offsets = {
             (0, -1), (1, -1),            # shape is similar to diagram provided in lecture 15 slides
             (0, 0), (1, 0), (2, 0),
             (0, 1), (1, 1)
         }
-        super().__init__((1, 1, 2), game_map, player)
+        super().__init__((1, 1, 2), game_map)
 
 
 class FarSightVision(Vision):
@@ -406,7 +399,7 @@ class FarSightVision(Vision):
     A subclass of Vision that sees 2 north, 2 south, and 2 east of the player. 
     """
 
-    def __init__(self, game_map: GameMap, player: Player):
+    def __init__(self, game_map: GameMap):
         self.visible_offsets = {
             (0, -2), (1, -2),            # shape is similar to diagram provided in lecture 15 slides
             (0, -1), (1, -1), (2, -1),
@@ -414,4 +407,4 @@ class FarSightVision(Vision):
             (0, 1), (1, 1), (2, 1),
             (0, 2), (1, 2)
         }
-        super().__init__((2, 2, 2), game_map, player)
+        super().__init__((2, 2, 2), game_map)
