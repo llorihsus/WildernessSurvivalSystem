@@ -1,24 +1,36 @@
-from typing import override
+from __future__ import annotations
+from typing import TYPE_CHECKING, override
 
-from vision import Vision
 from path import Path
-from player import Player
-from item import Food, Water, Gold
+
+# Only used in type hints, so they are skipped at runtime to avoid a circular import
+if TYPE_CHECKING:
+    from player import Player
+    from vision import Vision
 
 class Brain:
     attributes: dict[str, int]  # (movement points, other notable attributes)
     player: Player
-    player_pos: tuple[int, int]  # (x, y) coordinates of the player
-    vision: Vision
     path: Path
 
-    def __init__(self, player: Player, vision: Vision):
+    def __init__(self, player: Player):
         self.player = player
-        self.player_pos = (player.curr_x, player.curr_y)
         self.attributes = {}
 
         self.path = Path()
-        self.vision = vision
+
+    @property
+    def player_pos(self) -> tuple[int, int]:
+        """The player's current (x, y) coordinates."""
+        return (self.player.curr_x, self.player.curr_y)
+
+    @property
+    def vision(self) -> Vision:
+        """
+        The player's current vision. It changes with the terrain the player
+        is standing on, so it is read from the player each time.
+        """
+        return self.player.vision_scope
 
     def show_attributes(self) -> str:
         """
@@ -27,7 +39,7 @@ class Brain:
         """
 
         # movement points universal attribute for all brains
-        self.attributes["movement_points"] = self.player.move_pts()
+        self.attributes["movement_points"] = self.player.move_pts
 
         return f"Attributes: \n{self.attributes}"
     
@@ -43,20 +55,12 @@ class Brain:
         Make 1 move based towards brain's chosen path.
         """
         player_x, player_y = self.player_pos
-        path_to_take = self.path
 
-        if path_to_take.is_empty():
+        if self.path.is_empty():
             print("No path to follow. Player will stay in place.")
-            stay = self.stay()
-            return stay
+            return self.stay()
 
-        moves = path_to_take.path()
-        if not moves:
-            print("No moves available in the path. Player will stay in place.")
-            stay = self.stay()
-            return stay
-
-        next_move = moves.pop()  # Get the next move from the path
+        next_move = self.path.next_step()  # Take the next move off the front of the path
 
         # Update the player's position based on the next move
         player_x += next_move.value[0]
@@ -66,8 +70,6 @@ class Brain:
         self.player.curr_x = player_x
         self.player.curr_y = player_y
 
-        self.player_pos = (player_x, player_y)
-    
         return True
 
     def stay(self) -> bool:
@@ -83,19 +85,18 @@ class FoodBrain(Brain):
     A brain that prioritizes finding and consuming food.
     """
 
-    def __init__(self, player: Player, vision: Vision):
-        super().__init__(player, vision)
+    def __init__(self, player: Player):
+        super().__init__(player)
 
     @override
     def show_attributes(self) -> str:
         """
         Show the player's current attributes related to the FoodBrain.
         """
-        self.attributes["movement_points"] = self.player.move_pts()
-        self.attributes["current_food"] = self.player.curr_food()
+        self.attributes["movement_points"] = self.player.move_pts
+        self.attributes["current_food"] = self.player.curr_food
 
-        # max_food is a private attribute
-        # self.attributes["max_food"] = self.player.__max_food
+        self.attributes["max_food"] = self.player.max_food
 
         return f"FoodBrain Attributes: \n{self.attributes}"
 
@@ -119,18 +120,18 @@ class WaterBrain(Brain):
     A brain that prioritizes finding and consuming water.
     """
 
-    def __init__(self, player: Player, vision: Vision):
-        super().__init__(player, vision)
+    def __init__(self, player: Player):
+        super().__init__(player)
 
     @override
     def show_attributes(self) -> str:
         """
         Show the player's current attributes related to the WaterBrain.
         """
-        self.attributes["movement_points"] = self.player.move_pts()
-        self.attributes["current_water"] = self.player.curr_water()
+        self.attributes["movement_points"] = self.player.move_pts
+        self.attributes["current_water"] = self.player.curr_water
         
-        #self.attributes["max_water"] = self.player.__max_water
+        self.attributes["max_water"] = self.player.max_water
 
         return f"WaterBrain Attributes: \n{self.attributes}"
 
@@ -155,20 +156,20 @@ class BalancedBrain(Brain):
     based on the player's current needs.
     """
 
-    def __init__(self, player: Player, vision: Vision):
-        super().__init__(player, vision)
+    def __init__(self, player: Player):
+        super().__init__(player)
 
     @override
     def show_attributes(self) -> str:
         """
         Show the player's current attributes related to the BalancedBrain.
         """
-        self.attributes["movement_points"] = self.player.move_pts()
-        self.attributes["current_food"] = self.player.curr_food()
-        #self.attributes["max_food"] = self.player.__max_food
-        self.attributes["current_water"] = self.player.curr_water()
-        #self.attributes["max_water"] = self.player.__max_water
-        self.attributes["current_gold"] = self.player.curr_gold()
+        self.attributes["movement_points"] = self.player.move_pts
+        self.attributes["current_food"] = self.player.curr_food
+        self.attributes["max_food"] = self.player.max_food
+        self.attributes["current_water"] = self.player.curr_water
+        self.attributes["max_water"] = self.player.max_water
+        self.attributes["current_gold"] = self.player.curr_gold
 
         return f"BalancedBrain Attributes: \n{self.attributes}"
 
@@ -184,7 +185,7 @@ class BalancedBrain(Brain):
 
         # Logic to determine the best path based on current needs
         # This is a placeholder; actual thresholds is yet to be determined based on game design
-        if self.player.curr_strength() < 5:
+        if self.player.curr_strength < 5:
             self.path = Path()  # No path if strength is too low
         elif self.player.curr_food < 5:
             self.path = vision.closest_food()
