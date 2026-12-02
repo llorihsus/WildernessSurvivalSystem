@@ -11,20 +11,24 @@ pip install rich
 python WSS.py
 ```
 
-You will be asked for a map width (4 to 50), a height (4 to 50), and a difficulty (`easy`, `medium`, or `hard`). Width decides how long the crossing is, so it has the biggest effect on how hard the game is: small maps can be crossed on starting supplies alone, while wider maps need items and trading. The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, and the player is shown as 🚶.
+You will be asked for a map width (4 to 20), a height (4 to 20), and a difficulty (`easy`, `medium`, or `hard`). Width decides how long the crossing is, so it has the biggest effect on how hard the game is: small maps can be crossed on starting supplies alone, while wider maps need items and trading. The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, the player is shown as 🚶, and the goal as 🏁.
 
 The game runs one step at a time:
 
 - **Enter**: the game picks a brain for what the player needs most, and the brain moves the player one square, or rests if the move costs more than the player has. Anything on the new square is collected.
 - **u**: eat or drink an item from the inventory.
 - **t**: trade with the trader on the player's square.
+- **l**: show the full log, every turn since the start.
+- **r**: restart on a newly generated map with the same width, height, and difficulty (asks first).
 - **q**: quit.
+
+When a game ends, press **r** to play again on a new map of the same size, or Enter to quit.
 
 Before every move, water and food are measured as a share of their maximum, counting what is in the inventory. If either is below half, the player uses `WaterBrain` or `FoodBrain` to find whichever is lower. Otherwise the player is well supplied and uses `BalancedBrain`, which looks for gold.
 
 The player starts with full water and food, and their maximum grows with the map's width: 20 plus 0.5 per square of width on easy, 1 per square on medium, and 1.8 per square on hard. Hard gets the most because its terrain costs more and has fewer resources.
 
-You win by reaching the east (right) edge of the map, and lose if you run out of strength, water, or food.
+The player starts on a random row of the first (west) column. The goal is a single square, marked 🏁, on a random row of the last (east) column. You win by reaching that square, and lose if you run out of strength, water, or food. When the goal comes into view, the player heads straight for it; otherwise, if the brain has nothing to head for, the player steps toward the goal.
 
 The map uses these emojis:
 
