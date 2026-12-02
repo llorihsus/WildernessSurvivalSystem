@@ -2,10 +2,16 @@
 This file contains the GameMap class, which builds the grid of terrain the
 player travels across and handles the player's interactions with each square.
 """
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from terrain import Terrain, Mountain, Desert, Swamp, Forest, Plains
-from player import Player
 from item import Gold
 import random
+
+# Only used in type hints, so it is skipped at runtime to avoid a circular import
+if TYPE_CHECKING:
+    from player import Player
 
 class GameMap:
     """
@@ -167,7 +173,8 @@ class GameMap:
 
     def square_entered(self, player: Player):
         """
-        Describe the player's current square and charge its full entry cost.
+        Describe the player's current square, charge its full entry cost,
+        and switch the player's vision to the one this terrain allows.
 
         Call this after the player's position has been updated to the new
         square.
@@ -181,6 +188,11 @@ class GameMap:
         player.change_curr_water(-terrain.water_cost)
         player.change_curr_food(-terrain.food_cost)
         player.change_move_pts(-terrain.movement_cost)
+
+        # How far the player can see depends on the terrain they are standing on
+        vision = terrain.vision_type(self)
+        vision.update_vision(player.curr_x, player.curr_y)
+        player.set_vision(vision)
 
     def stayed_in_square(self, player: Player):
         """
