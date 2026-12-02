@@ -6,6 +6,7 @@ that make up the squares of the game map.
 from item import Item, Food, Gold, Water
 from trader import Trader
 from vision import Vision, FarSightVision, KeenEyedVision, FocusedVision, CautiousVision
+import math
 import random
 
 class Terrain:
@@ -69,6 +70,16 @@ class Terrain:
         return self._food_cost
 
     @property
+    def rest_water_cost(self) -> int:
+        """Water the player spends to rest here: half the entry cost, rounded up."""
+        return math.ceil(self._water_cost / 2)
+
+    @property
+    def rest_food_cost(self) -> int:
+        """Food the player spends to rest here: half the entry cost, rounded up."""
+        return math.ceil(self._food_cost / 2)
+
+    @property
     def trader(self) -> Trader | None:
         """The trader located in this terrain, or None if there isn't one."""
         return self._trader
@@ -91,6 +102,18 @@ class Terrain:
             print(f"These are the items you can collect:")
             for resource in self._resources:
                 print(f"- {resource.name} ")
+
+    def _spawn_resources(self, chance: float):
+        """
+        Randomly decide which of this terrain's possible resources appear.
+
+        Args:
+            chance: The chance (0 to 1) that each resource appears. Harder
+                difficulties use a lower chance, so supplies are scarcer.
+        """
+        for item in self._terrain_items:
+            if random.random() < chance:
+                self._resources.append(item)
 
     def get_item(self, index: int) -> Item:
         """
@@ -134,12 +157,12 @@ class Terrain:
         Print a message that the player is resting here, then list the
         resources still available.
 
-        Resting costs half the normal water and food cost (rounded down) and
+        Resting costs half the normal water and food cost (rounded up) and
         gives back 2 movement points. The GameMap is responsible for
         charging these costs.
         """
         print(f"You have decided to stay in the {self._name} to rest before travelling further.")
-        print(f"Water Cost: {self._water_cost // 2}, Food Cost: {self._food_cost // 2}, Movement Cost: +2")
+        print(f"Water Cost: {self.rest_water_cost}, Food Cost: {self.rest_food_cost}, Movement Cost: +2")
         self.display_resources()
 
 class Plains(Terrain):
@@ -159,13 +182,15 @@ class Plains(Terrain):
         Food("Rabbit", 3, 4, True)
     ]
 
-    def __init__(self):
-        """Create a plains tile; each resource has a 50% chance to appear."""
+    def __init__(self, resource_chance: float = 0.5):
+        """
+        Create a plains tile.
+
+        Args:
+            resource_chance: The chance (0 to 1) that each resource appears.
+        """
         super().__init__("plains", 1, 1, 1)
-        # Randomly decide which resources spawn in this tile
-        for item in self._terrain_items:
-            if random.randint(0, 1) == 0:
-                self._resources.append(item)
+        self._spawn_resources(resource_chance)
     
     def terrain_entered(self):
         """
@@ -202,13 +227,15 @@ class Forest(Terrain):
         Food("Mushrooms", 2, 3)
     ]
 
-    def __init__(self):
-        """Create a forest tile; each resource has a 50% chance to appear."""
+    def __init__(self, resource_chance: float = 0.5):
+        """
+        Create a forest tile.
+
+        Args:
+            resource_chance: The chance (0 to 1) that each resource appears.
+        """
         super().__init__("forest", 1, 2, 2)
-        # Randomly decide which resources spawn in this tile
-        for item in self._terrain_items:
-            if random.randint(0, 1) == 0:
-                self._resources.append(item)
+        self._spawn_resources(resource_chance)
 
     def terrain_entered(self):
         """
@@ -243,13 +270,15 @@ class Swamp(Terrain):
         Food("Cranberries", 1, 4)
     ]
 
-    def __init__(self):
-        """Create a swamp tile; each resource has a 50% chance to appear."""
+    def __init__(self, resource_chance: float = 0.5):
+        """
+        Create a swamp tile.
+
+        Args:
+            resource_chance: The chance (0 to 1) that each resource appears.
+        """
         super().__init__("swamp", 1, 3, 3)
-        # Randomly decide which resources spawn in this tile
-        for item in self._terrain_items:
-            if random.randint(0, 1) == 0:
-                self._resources.append(item)
+        self._spawn_resources(resource_chance)
         
     def terrain_entered(self):
         """
@@ -284,13 +313,15 @@ class Mountain(Terrain):
         Food("Goat", 4, 6, True)
     ]
   
-    def __init__(self):
-        """Create a mountain tile; each resource has a 50% chance to appear."""
+    def __init__(self, resource_chance: float = 0.5):
+        """
+        Create a mountain tile.
+
+        Args:
+            resource_chance: The chance (0 to 1) that each resource appears.
+        """
         super().__init__("mountain", 3, 4, 3)
-        # Randomly decide which resources spawn in this tile
-        for item in self._terrain_items:
-            if random.randint(0, 1) == 0:
-                self._resources.append(item)
+        self._spawn_resources(resource_chance)
 
     def terrain_entered(self):
         """
@@ -325,13 +356,15 @@ class Desert(Terrain):
         Food("Cacti", 2, 3, True)
     ]
 
-    def __init__(self):
-        """Create a desert tile; each resource has a 50% chance to appear."""
+    def __init__(self, resource_chance: float = 0.5):
+        """
+        Create a desert tile.
+
+        Args:
+            resource_chance: The chance (0 to 1) that each resource appears.
+        """
         super().__init__("desert", 3, 2, 2)
-        # Randomly decide which resources spawn in this tile
-        for item in self._terrain_items:
-            if random.randint(0, 1) == 0:
-                self._resources.append(item)
+        self._spawn_resources(resource_chance)
         
     def terrain_entered(self):
         """
