@@ -11,7 +11,7 @@ pip install rich
 python WSS.py
 ```
 
-You will be asked for a map width, a height, and a difficulty (`easy`, `medium`, or `hard`). The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, and the player is shown as 🧍.
+You will be asked for a map width (4 to 50), a height (4 to 50), and a difficulty (`easy`, `medium`, or `hard`). Width decides how long the crossing is, so it has the biggest effect on how hard the game is: small maps can be crossed on starting supplies alone, while wider maps need items and trading. The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, and the player is shown as 🚶.
 
 The game runs one step at a time:
 
@@ -22,17 +22,19 @@ The game runs one step at a time:
 
 Before every move, water and food are measured as a share of their maximum, counting what is in the inventory. If either is below half, the player uses `WaterBrain` or `FoodBrain` to find whichever is lower. Otherwise the player is well supplied and uses `BalancedBrain`, which looks for gold.
 
+The player starts with full water and food, and their maximum grows with the map's width: 20 plus 0.5 per square of width on easy, 1 per square on medium, and 1.8 per square on hard. Hard gets the most because its terrain costs more and has fewer resources.
+
 You win by reaching the east (right) edge of the map, and lose if you run out of strength, water, or food.
 
 The map uses these emojis:
 
 | Terrain  | Emoji |
 |----------|-------|
-| Plains   | 🌱 |
+| Plains   | 🌾 |
 | Forest   | 🌲 |
 | Swamp    | 🐊 |
-| Desert   | 🏜️ |
-| Mountain | ⛰️ |
+| Desert   | 🐫 |
+| Mountain | 🗻 |
 
 ## Project structure
 
@@ -63,7 +65,7 @@ Harder difficulties produce more of the expensive terrain types:
 
 ### Terrain
 
-Entering a square costs water, food, and movement points. Staying in a square to rest costs half the water and food, and gives back 2 movement points.
+Entering a square costs water, food, and movement points. Staying in a square to rest costs half the water and food (rounded up, so always at least 1 of each), and gives back 2 movement points.
 
 | Terrain  | Water | Food | Movement |
 |----------|-------|------|----------|
@@ -73,7 +75,7 @@ Entering a square costs water, food, and movement points. Staying in a square to
 | Desert   | 3 | 2 | 2 |
 | Mountain | 3 | 3 | 4 |
 
-Each square can hold up to three resources (one water source, one gold nugget, one food), and each has a 50% chance to appear. Gold is added to the player's gold and removed from the square. Food and water go into the inventory to be eaten or drunk later. Repeatable resources, such as River Water, stay in the square so the player can collect them again.
+Each square can hold up to three resources (one water source, one gold nugget, one food). Each one appears with a chance that depends on the difficulty: 50% on easy, 35% on medium, and 20% on hard. Gold is added to the player's gold and removed from the square. Food and water go into the inventory to be eaten or drunk later. Items are collected when the player enters a square, not while resting on it. Repeatable resources, such as River Water, stay in the square, so the player can collect them again by entering it again.
 
 The terrain also decides how far the player can see while standing on it:
 
