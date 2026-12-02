@@ -116,6 +116,46 @@ class Player:
         """A copy of the food and water items the player is carrying."""
         return list(self.__inventory)  # copy so callers can't edit it directly
 
+    def inventory_groups(self) -> list[tuple[Item, int]]:
+        """
+        The inventory with identical items grouped together.
+
+        Items with the same name count as identical. Groups are listed in
+        the order their first item was collected.
+
+        Returns:
+            A list of (item, count) pairs, such as (River Water, 2).
+        """
+        counts: dict[str, int] = {}
+        first: dict[str, Item] = {}
+        for item in self.__inventory:
+            if item.name not in counts:
+                counts[item.name] = 0
+                first[item.name] = item
+            counts[item.name] += 1
+        return [(first[name], counts[name]) for name in counts]
+
+    def use_item_named(self, name: str) -> Item:
+        """
+        Eat or drink one item with the given name from the inventory.
+
+        The most recently collected copy is used, so the order of the groups
+        in inventory_groups() stays the same.
+
+        Args:
+            name: The item's name, such as "River Water".
+
+        Returns:
+            The item that was used.
+
+        Raises:
+            ValueError: If the player has no item with that name.
+        """
+        for index in range(len(self.__inventory) - 1, -1, -1):
+            if self.__inventory[index].name == name:
+                return self.use_item(index)
+        raise ValueError(f"No {name} in the inventory.")
+
     def set_brain(self, brain: Brain):
         """Give the player the brain that decides where they go."""
         self.__brain = brain
