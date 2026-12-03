@@ -4,7 +4,7 @@ Mountain, and Desert. These classes represent the different types of terrain
 that make up the squares of the game map.
 """
 from item import Item, Food, Gold, Water
-from trader import Trader
+from trader import Trader, create_random_trader
 from vision import Vision, FarSightVision, KeenEyedVision, FocusedVision, CautiousVision
 import math
 import random
@@ -43,7 +43,8 @@ class Terrain:
         self._food_cost = food_cost
 
         if (random.randint(0,1) == 0 ): # 50% chance of trader appearing on the terrain
-            self._trader = Trader()
+            # A random personality: Trader, GrumpyTrader, FickleTrader, or FriendlyTrader
+            self._trader = create_random_trader()
         else:
             self._trader = None
 
