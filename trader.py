@@ -1,6 +1,7 @@
 import math
 import random
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Callable, List, Optional
 
@@ -16,7 +17,15 @@ TRADER_GOODS = ("water", "food")
 # Names of the Player properties the trader reads. Amounts are changed through
 # the matching Player method, e.g. "curr_gold" is changed with change_curr_gold().
 PLAYER_STOCK_ATTR = {"gold": "curr_gold", "water": "curr_water", "food": "curr_food"}
-PLAYER_MAX_ATTR = {"water": "max_water", "food": "max_food"}  # gold has no cap
+
+def _item_resource(item):
+    """'water' or 'food' for an inventory item, or None for anything else."""
+    if isinstance(item, Water):
+        return "water"
+    if isinstance(item, Food):
+        return "food"
+    return None
+
 
 # tolerance for comparing floating point trade values
 EPSILON = 1e-9
@@ -51,12 +60,35 @@ class Bundle:
 
 @dataclass(frozen=True)
 class TradeOffer:
-    """One proposed deal, from the player's point of view."""
-    offered: Bundle     # what the player hands over
-    requested: Bundle   # what the player receives
+    """
+    One proposed deal, from the player's point of view.
+
+    The player pays with gold and with food and water items from their
+    inventory. `offered` is what the payment is worth: its gold, plus the
+    water and food bonus of the items, so a Rabbit (+4 food) counts as
+    4 food. `items` lists the inventory items handed over.
+    """
+    offered: Bundle      # what the payment is worth (gold plus the items' bonus)
+    requested: Bundle    # what the player receives
+    items: tuple = ()    # inventory items the player hands over
+
+    @classmethod
+    def paying(cls, gold: int, items, requested: Bundle) -> "TradeOffer":
+        """Build an offer of some gold and inventory items for the requested goods."""
+        items = tuple(items)
+        water = sum(item.bonus for item in items if isinstance(item, Water))
+        food = sum(item.bonus for item in items if isinstance(item, Food))
+        return cls(Bundle(gold=gold, water=water, food=food), requested, items)
+
+    def describe_payment(self) -> str:
+        """What the player hands over, such as '2 gold and Rabbit x2'."""
+        parts = [f"{self.offered.gold} gold"] if self.offered.gold else []
+        counts = Counter(item.name for item in self.items)
+        parts += [name if n == 1 else f"{name} x{n}" for name, n in counts.items()]
+        return " and ".join(parts) if parts else "nothing"
 
     def __str__(self):
-        return f"you give {self.offered}, you get {self.requested}"
+        return f"you give {self.describe_payment()}, you get {self.requested}"
 
 
 class TradeStatus(Enum):
@@ -212,7 +244,7 @@ class Trader:
         lines += [f"   - {item.name}" for item in self.inventory]
         lines.append("  Rough values: "
                      + ", ".join(f"1 {r} = {self.PRICES[r]}" for r in RESOURCES))
-        lines.append("  Tell me what water or food you want, and what gold, water, or food you'll pay.")
+        lines.append("  Goods you buy go into your inventory as Water Flasks and Trail Rations (+1 each).")
         return "\n".join(lines)
 
     def show_items(self):
@@ -225,6 +257,13 @@ class Trader:
     def required_margin(self) -> float:
         """Extra value (as a fraction) the trader wants for this evaluation."""
         return max(self.min_margin, self.base_margin)
+
+    @classmethod
+    def make_goods(cls, resource: str) -> Item:
+        """One unit of a good the trader sells, as an inventory item worth +1."""
+        if resource == "water":
+            return Water("Water Flask", cls.PRICES["water"], 1)
+        return Food("Trail Rations", cls.PRICES["food"], 1)
 
     def is_insulting(self, offer: TradeOffer) -> bool:
         """True if the offer is so low the trader ends the talks immediately."""
@@ -342,21 +381,21 @@ class Trader:
         self._pending_offer = None
 
     def exchange_resources(self, player, offer: TradeOffer):
-        """Move the resources: the player pays `offered` and receives `requested`."""
+        """
+        Move the resources. The player pays the offer's gold and hands over
+        its inventory items, and receives `requested` as inventory items
+        (one Water Flask or Trail Rations per unit) to use whenever they like.
+        """
         problem = self._validate(player, offer)
         if problem:
             raise ValueError(problem)
-        for resource in RESOURCES:
-            attr = PLAYER_STOCK_ATTR[resource]
-            current = getattr(player, attr, 0)
-            new_amount = (current
-                         - offer.offered.amount(resource)
-                         + offer.requested.amount(resource))
-            cap = self._capacity(player, resource)
-            if cap is not None:
-                new_amount = min(new_amount, cap)  # current can never exceed max
-            if new_amount != current:
-                getattr(player, f"change_{attr}")(new_amount - current)
+        if offer.offered.gold:
+            player.change_curr_gold(-offer.offered.gold)
+        for item in offer.items:
+            player.remove_item(item)
+        for resource in TRADER_GOODS:
+            for _ in range(offer.requested.amount(resource)):
+                player.collect_item(self.make_goods(resource))
 
     # ------------------------------------------------------------------ #
     # Building counter-offers
@@ -389,32 +428,48 @@ class Trader:
         smaller = Bundle(**amounts)
         if smaller.is_empty():
             return None  # the payment can't even buy one unit
-        return TradeOffer(offer.offered, smaller)
+        return replace(offer, requested=smaller)
 
     def _raise_offer(self, player, offer: TradeOffer, margin: float) -> Optional[TradeOffer]:
         """Counter by asking for more: keep what they get, raise the payment."""
         needed = self.value_of(offer.requested) * (1 + margin) - self.value_of(offer.offered)
-        amounts = {r: offer.offered.amount(r) for r in RESOURCES}
+        gold = offer.offered.gold
+        items = list(offer.items)
 
-        # Ask for more of what they already offered first, then anything else
-        # they have that isn't part of what they're requesting.
-        order = ([r for r in RESOURCES if amounts[r] > 0]
-                 + [r for r in RESOURCES
-                    if amounts[r] == 0 and offer.requested.amount(r) == 0])
+        # Ask for more gold first
+        spare_gold = self._held(player, "gold") - gold
+        if needed > EPSILON and spare_gold > 0:
+            extra = min(spare_gold, math.ceil((needed - EPSILON) / self.PRICES["gold"]))
+            gold += extra
+            needed -= extra * self.PRICES["gold"]
 
-        for resource in order:
-            if needed <= EPSILON:
-                break
-            spare = self._held(player, resource) - amounts[resource]
-            if spare <= 0:
-                continue
-            units = min(spare, math.ceil((needed - EPSILON) / self.PRICES[resource]))
-            amounts[resource] += units
-            needed -= units * self.PRICES[resource]
+        # Then more of the player's food and water items, smallest first,
+        # skipping any of the kind they are asking for
+        if needed > EPSILON:
+            spare_items = self._spare_items(player, items, offer.requested)
+            for item in sorted(spare_items, key=lambda i: i.bonus):
+                if needed <= EPSILON:
+                    break
+                items.append(item)
+                needed -= item.bonus * self.PRICES[_item_resource(item)]
 
         if needed > EPSILON:
             return None  # the player can't afford a fair price
-        return TradeOffer(Bundle(**amounts), offer.requested)
+        return TradeOffer.paying(gold, items, offer.requested)
+
+    @staticmethod
+    def _spare_items(player, already_offered, requested: Bundle) -> list:
+        """The player's food and water items not already in the offer, minus the kind requested."""
+        left = Counter(item.name for item in already_offered)
+        spare = []
+        for item in getattr(player, "inventory", []):
+            if left[item.name] > 0:
+                left[item.name] -= 1      # this copy is already in the offer
+                continue
+            resource = _item_resource(item)
+            if resource is not None and requested.amount(resource) == 0:
+                spare.append(item)
+        return spare
 
     # ------------------------------------------------------------------ #
     # Checking that an offer is actually possible
@@ -423,12 +478,6 @@ class Trader:
     def _held(player, resource: str) -> int:
         """Whole units of a resource the player currently has."""
         return int(math.floor(getattr(player, PLAYER_STOCK_ATTR[resource], 0)))
-
-    @staticmethod
-    def _capacity(player, resource: str) -> Optional[float]:
-        """The most of a resource the player can carry, or None if uncapped."""
-        attr = PLAYER_MAX_ATTR.get(resource)
-        return getattr(player, attr, None) if attr else None
 
     def _validate(self, player, offer: TradeOffer) -> Optional[str]:
         """Return a reason the offer is impossible, or None if it is fine."""
@@ -440,18 +489,22 @@ class Trader:
                 return f"I don't sell {resource}. I only sell {' and '.join(TRADER_GOODS)}."
 
         for resource in RESOURCES:
-            giving = offer.offered.amount(resource)
-            getting = offer.requested.amount(resource)
-            if giving and getting:
+            if offer.offered.amount(resource) and offer.requested.amount(resource):
                 return f"You can't offer and request {resource} in the same trade."
 
-            have = self._held(player, resource)
-            if giving > have:
-                return f"You only have {have} {resource} but offered {giving}."
+        have_gold = self._held(player, "gold")
+        if offer.offered.gold > have_gold:
+            return f"You only have {have_gold} gold but offered {offer.offered.gold}."
 
-            cap = self._capacity(player, resource)
-            if cap is not None and have + getting > cap:
-                return f"You can't carry that much {resource} (maximum {cap})."
+        # Food and water are paid with inventory items, and must match their worth
+        backed = TradeOffer.paying(offer.offered.gold, offer.items, offer.requested).offered
+        if backed != offer.offered:
+            return "Pay for goods with gold, or with food and water items from your inventory."
+
+        held = Counter(item.name for item in getattr(player, "inventory", []))
+        for name, count in Counter(item.name for item in offer.items).items():
+            if count > held[name]:
+                return f"You only have {held[name]} {name} but offered {count}."
         return None
 
     def __repr__(self):
@@ -543,6 +596,16 @@ class _DemoPlayer:
         self.curr_food = 6
         self.max_water = 20
         self.max_food = 20
+        self.inventory = [Food("Rabbit", 3, 4), Food("Mushrooms", 2, 3), Water("River Water", 2, 3)]
+
+    def collect_item(self, item):
+        self.inventory.append(item)
+
+    def remove_item(self, item):
+        for index, held in enumerate(self.inventory):
+            if held.name == item.name:
+                return self.inventory.pop(index)
+        raise ValueError(f"No {item.name} in the inventory.")
 
     def change_curr_gold(self, amount: int):
         self.curr_gold += amount
@@ -555,7 +618,7 @@ class _DemoPlayer:
 
     def __str__(self):
         return (f"You have {self.curr_gold} gold, {self.curr_water}/{self.max_water} water, "
-                f"{self.curr_food}/{self.max_food} food.")
+                f"{self.curr_food}/{self.max_food} food, and {len(self.inventory)} items.")
 
 
 def parse_bundle(text: str) -> Bundle:
@@ -606,7 +669,7 @@ def _play_interactively():
     trader.show_items()
     print("\nAt the > prompt, type one of:")
     print("  an offer, written as: <what you give> for <what you get>")
-    print("      example:  3 gold and 2 food for 6 water")
+    print("      example:  3 gold for 3 water   (the full game also lets you pay with items)")
     print("  accept   take the trader's last counter-offer")
     print("  next     let a day pass (traders trade once per day)")
     print("  quit     leave (exit and q also work)\n")
@@ -643,7 +706,7 @@ def _run_automated_demo():
     scenarios = (("accepts the first counter-offer", True),
                  ("never changes the offer", False))
     # trader's opening margin, so each personality has to decide how to react
-    nearly_fair = TradeOffer(Bundle(gold=3, food=2), Bundle(water=6))
+    nearly_fair = TradeOffer.paying(3, [Food("Rabbit", 3, 4)], Bundle(water=8))
     for kind in TRADER_TYPES:
         for description, accepts_counter in scenarios:
             Trader.reset_clock()
