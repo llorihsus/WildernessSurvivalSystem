@@ -135,6 +135,20 @@ class Player:
             counts[item.name] += 1
         return [(first[name], counts[name]) for name in counts]
 
+    def remove_item(self, item: Item) -> Item:
+        """
+        Take one item with the same name out of the inventory without using
+        it, such as when it is handed to a trader. The most recently
+        collected copy is removed, so the inventory's group order stays the same.
+
+        Raises:
+            ValueError: If the player has no item with that name.
+        """
+        for index in range(len(self.__inventory) - 1, -1, -1):
+            if self.__inventory[index].name == item.name:
+                return self.__inventory.pop(index)
+        raise ValueError(f"No {item.name} in the inventory.")
+
     def use_item_named(self, name: str) -> Item:
         """
         Eat or drink one item with the given name from the inventory.
