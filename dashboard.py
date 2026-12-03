@@ -32,6 +32,7 @@ TERRAIN_EMOJIS = {
 }
 PLAYER_EMOJI = "🚶"
 GOAL_EMOJI = "🏁"
+TRADER_EMOJI = "🏪"  # a trader on a square in the player's view
 
 # Emoji shown before each item's name in the inventory. Each food has its
 # own; items not listed here, including every water item, use the emoji for
@@ -186,18 +187,21 @@ class Dashboard:
         text = Text()
         for y in range(game_map.height):
             for x in range(game_map.width):
-                terrain_name = game_map.get_terrain(x, y).name
+                terrain = game_map.get_terrain(x, y)
+                terrain_name = terrain.name
                 is_player = (x, y) == player.get_curr_location()
                 on_trail = (x, y) in game.trail and not is_player
+                visible = vision is not None and vision.can_see(x, y)
                 if is_player:
                     symbol = PLAYER_EMOJI
                 elif game_map.is_goal(x, y):
                     symbol = GOAL_EMOJI
                 elif on_trail:
                     symbol = TRAIL_SYMBOL
+                elif visible and terrain.trader is not None:
+                    symbol = TRADER_EMOJI  # traders show only once they are in view
                 else:
                     symbol = TERRAIN_EMOJIS[terrain_name]
-                visible = vision is not None and vision.can_see(x, y)
                 if game_map.is_goal(x, y):
                     style = f"on {GOAL_COLOR}"  # always red, so the goal is easy to find
                 elif on_trail:
