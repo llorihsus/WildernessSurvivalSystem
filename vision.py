@@ -307,12 +307,17 @@ class Vision:
 
         return self.vision_path
 
-    def closest_trader(self) -> Path:
+    def closest_trader(self, skip=frozenset()) -> Path:
         """
         Return a path to the closest visible trader.
+
+        Args:
+            skip: Traders to ignore, such as ones the player already visited.
         """
 
-        self.vision_path = self._closest(_has_trader)
+        self.vision_path = self._closest(
+            lambda terrain: _has_trader(terrain) and terrain.trader not in skip
+        )
 
         return self.vision_path
 
