@@ -23,7 +23,8 @@ from map import GameMap
 from player import Player
 from brain import FoodBrain, WaterBrain, BalancedBrain, choose_brain_type
 from dashboard import Dashboard
-from trader import Trader, TradeStatus, parse_offer
+from trader import Trader, TradeStatus, TradeOffer, Bundle, parse_offer
+from item import Food, Water
 
 # Print emojis correctly even when output is piped or redirected on Windows,
 # where Python would otherwise fall back to an encoding without emojis.
@@ -56,6 +57,10 @@ MAIN_MENU = "[Enter] next step   [u] use item   [t] trade   [l] full log   [r] r
 # Lines the terrain prints that the dashboard already shows elsewhere
 REPEATED_LINES = ("Water Cost:", "These are the items you can collect", "- ",
                   "No resources available")
+
+# The player walks to a visible trader when water or food is low and they
+# have at least this much gold, or items of the other kind, to pay with
+TRADE_GOLD_NEEDED = 2
 
 # Why the game picks each brain, shown in the log when it switches
 BRAIN_REASONS = {
@@ -96,6 +101,8 @@ class Game:
         self.quit = False           # set when the user chooses to quit
         self.goal_in_sight = False  # set once the goal first comes into view
         self.trail: set[tuple[int, int]] = set()  # every square the player has stood on
+        self.visited_traders: set = set()  # traders the player has already reached
+        self.heading_to_trader = False     # set while walking to a trader
 
     def restart(self):
         """
@@ -170,6 +177,7 @@ class Game:
         self._run_and_log(self.game_map.spawn_player, self.player)
         self.trail.add(self.player.get_curr_location())
         self._collect()
+        self._note_trader()
         self._plan()
         self._check_game_over()
 
@@ -197,6 +205,7 @@ class Game:
                 self.trail.add(self.player.get_curr_location())
                 self._run_and_log(self.game_map.square_entered, self.player)
                 self._collect()
+                self._note_trader()
             else:
                 terrain = self.game_map.get_terrain(x, y)
                 self.add_log(f"Not enough supplies to enter the {terrain.name}, so you rest.", "warn")
@@ -233,45 +242,49 @@ class Game:
                      f"food {food} -> {self.player.curr_food}.", "item")
 
     def trade_menu(self):
-        """Haggle with the trader on the player's square until a deal or walking away."""
+        """
+        Trade with the trader on the player's square.
+
+        The user builds an offer by answering short questions: what they
+        want, how many, and what they pay with, which is gold and/or food
+        and water items from their inventory. A gold offer can also be typed
+        in one go, such as "3 gold for 4 water". The trader accepts, makes a
+        counter-offer, or walks away, depending on its personality.
+        """
         terrain = self.game_map.get_terrain(*self.player.get_curr_location())
         trader = terrain.trader
         if trader is None:
             self.add_log("There is no trader on this square.", "warn")
             return
 
-        counter = None  # the trader's counter-offer, while one is on the table
-        message = "Write an offer like: 2 gold for 3 water"
+        message = ""
         while True:
-            self.dashboard.show(self)
-            self.console.print(Panel(trader.describe_items(), title="Trader", border_style="yellow"))
-            self.console.print(message)
-            if counter is not None:
-                self.console.print(f"[bold]Counter-offer:[/] {counter}")
-                self.console.print("[a] accept   [r] reject   or type a new offer")
-            else:
-                self.console.print("Type an offer, or press Enter to leave.")
-            choice = self.console.input("trade> ").strip().lower()
+            offer = self._build_offer(trader, message)
+            if offer is None:  # the user left
+                return
+            response = self.player.initiate_trade(trader, offer)
 
-            if choice in ("", "r", "reject", "back"):
-                if counter is not None:
+            # Keep haggling while the trader answers with counter-offers
+            while response.status == TradeStatus.COUNTERED:
+                choice = self._trade_prompt(
+                    trader,
+                    [f'Trader: "{response.message}"',
+                     f"[bold]Counter-offer:[/] {response.offer}",
+                     "[bold]a[/] accept   [bold]n[/] make a new offer   [bold]r[/] walk away"],
+                    "trade> ")
+                if choice in ("a", "accept"):
+                    response = self.player.accept_trade()
+                elif choice in ("n", "new"):
+                    self.player.reject_trade()
+                    break
+                elif choice in ("r", "", "reject"):
                     self.player.reject_trade()
                     self.add_log("You walked away from the trader.", "trade")
-                return
-
-            if choice in ("a", "accept") and counter is not None:
-                response = self.player.accept_trade()
-            else:
-                try:
-                    offer = parse_offer(choice)
-                except ValueError as error:
-                    message = f"[red]{error}[/]"
-                    continue
-                response = self.player.initiate_trade(trader, offer)
+                    return
+                # anything else: show the counter-offer again
 
             if response.status == TradeStatus.COUNTERED:
-                counter = response.offer
-                message = f'Trader: "{response.message}"'
+                message = ""     # the user chose to make a new offer
                 continue
             if response.status == TradeStatus.INVALID:
                 message = f"[red]{response.message}[/]"
@@ -279,9 +292,129 @@ class Game:
 
             # Accepted, rejected, or unavailable: the negotiation is over
             if response.accepted:
-                self.add_log(f"Trade done: {response.offer}.", "trade")
+                self.add_log(f"Trade done: {response.offer}. The goods are in your inventory.", "trade")
             self.add_log(f'Trader: "{response.message}"', "trade")
             return
+
+    def _build_offer(self, trader: Trader, message: str = ""):
+        """
+        Ask the user step by step what they want and what they will pay.
+
+        Returns:
+            The TradeOffer, or None if the user leaves.
+        """
+        notes = [message] if message else []
+
+        # 1. What do they want? A whole typed offer is accepted here too.
+        choice = self._trade_prompt(
+            trader,
+            notes + ["What do you want?   [bold]w[/] water   [bold]f[/] food",
+                     "[dim]Or type a gold offer in one go, like: 3 gold for 4 water. "
+                     "Press Enter to leave.[/]"],
+            "want> ")
+        if choice == "":
+            return None
+        if " for " in choice:
+            try:
+                return parse_offer(choice)
+            except ValueError as error:
+                return self._build_offer(trader, f"[red]{error}[/]")
+        wanted = {"w": "water", "water": "water", "f": "food", "food": "food"}.get(choice)
+        if wanted is None:
+            return self._build_offer(trader, "[red]Type w for water or f for food.[/]")
+
+        # 2. How many?
+        amount = self._ask_number(trader, f"How many {wanted} do you want?", f"You want some {wanted}.")
+        if amount is None:
+            return None
+
+        # 3. What will they pay with? Gold, and/or food and water items
+        #    (not items of the kind they are asking for).
+        item_groups = [(item, count) for item, count in self.player.inventory_groups()
+                       if self._item_kind(item) not in (None, wanted)]
+        gold = self.player.curr_gold
+        choices = {}
+        if gold > 0:
+            choices["g"] = f"[bold]g[/] gold (you have {gold})"
+        if item_groups:
+            choices["i"] = "[bold]i[/] items from your inventory"
+        if not choices:
+            return self._build_offer(trader, f"[red]You have no gold or items to pay for {wanted} with.[/]")
+        context = f"You want {amount} {wanted}."
+        while True:
+            choice = self._trade_prompt(trader, [context, "What will you pay with?   " + "   ".join(choices.values())], "pay> ")
+            if choice == "":
+                return None
+            if choice[:1] in choices:
+                break
+
+        requested = Bundle(**{wanted: amount})
+        if choice[:1] == "g":
+            price = self._ask_number(trader, f"How much gold will you give? (you have {gold})", context)
+            if price is None:
+                return None
+            return TradeOffer.paying(price, [], requested)
+
+        # 4. Which items, and how many of them?
+        listing = [f"  {n}. {item.name} x{count} (+{item.bonus} {self._item_kind(item)} each)"
+                   for n, (item, count) in enumerate(item_groups, start=1)]
+        note = ""
+        while True:
+            pick = self._trade_prompt(trader, [context, "Which item will you give?"] + listing + ([note] if note else []),
+                                      "item> ")
+            if pick == "":
+                return None
+            if pick.isdigit() and 1 <= int(pick) <= len(item_groups):
+                break
+            note = "[red]Type the number of an item in the list.[/]"
+        item, have = item_groups[int(pick) - 1]
+        count = self._ask_number(trader, f"How many {item.name} will you give? (you have {have})", context, have)
+        if count is None:
+            return None
+
+        # Optionally add some gold on top of the items
+        extra = 0
+        if gold > 0:
+            answer = self._trade_prompt(
+                trader, [context, f"You give {count} {item.name}.",
+                         f"Add some gold too? Type an amount (you have {gold}), or press Enter for none."], "gold> ")
+            if answer.isdigit():
+                extra = min(int(answer), gold)
+        items = [item] * count
+        return TradeOffer.paying(extra, items, requested)
+
+    @staticmethod
+    def _item_kind(item):
+        """'water' or 'food' for an inventory item, or None for anything else."""
+        if isinstance(item, Water):
+            return "water"
+        if isinstance(item, Food):
+            return "food"
+        return None
+
+    def _ask_number(self, trader: Trader, question: str, context: str, maximum: int | None = None):
+        """Ask for a whole number above zero (and at most maximum). Returns None if the user leaves."""
+        note = ""
+        while True:
+            lines = [context, question] + ([note] if note else [])
+            answer = self._trade_prompt(trader, lines, "> ")
+            if answer == "":
+                return None
+            if answer.isdigit() and int(answer) > 0 and (maximum is None or int(answer) <= maximum):
+                return int(answer)
+            limit = f" from 1 to {maximum}" if maximum is not None else " above 0"
+            note = f"[red]Type a whole number{limit}, or press Enter to leave.[/]"
+
+    def _trade_prompt(self, trader: Trader, lines: list[str], prompt: str) -> str:
+        """Redraw the dashboard with the trader's panel and the given lines, then ask."""
+        self.dashboard.show(self)
+        self.console.print(Panel(trader.describe_items(), title="Trader", border_style="yellow"))
+        p = self.player
+        carried = ", ".join(f"{item.name} x{n}" if n > 1 else item.name for item, n in p.inventory_groups())
+        self.console.print(f"You can pay with: {p.curr_gold} gold" + (f", {carried}" if carried else ""))
+        for line in lines:
+            self.console.print(line)
+        return self.console.input(prompt).strip().lower()
 
     def log_menu(self):
         """
@@ -330,13 +463,44 @@ class Game:
         goal_x, goal_y = self.game_map.goal
 
         path_to_goal = vision.path_to(goal_x, goal_y)
+        path_to_trader = vision.closest_trader(skip=self.visited_traders) if self._wants_trader() else None
         if not path_to_goal.is_empty():
             if not self.goal_in_sight:
                 self.add_log("You can see the goal! Heading straight for it.", "brain")
                 self.goal_in_sight = True
             brain.path = path_to_goal
-        elif brain.get_path().is_empty():
-            brain.path = vision.step_toward(goal_x, goal_y)
+        elif path_to_trader is not None and not path_to_trader.is_empty():
+            if not self.heading_to_trader:
+                self.add_log("Supplies are low: heading to a trader you can see.", "brain")
+                self.heading_to_trader = True
+            brain.path = path_to_trader
+        else:
+            self.heading_to_trader = False
+            if brain.get_path().is_empty():
+                brain.path = vision.step_toward(goal_x, goal_y)
+
+    def _wants_trader(self) -> bool:
+        """
+        True when water or food is running low and the player has something
+        to pay with: enough gold, or items of the other kind (food items to
+        trade for water, or water items to trade for food).
+        """
+        brain_type = choose_brain_type(self.player)
+        if brain_type not in (WaterBrain, FoodBrain):
+            return False
+        if self.player.curr_gold >= TRADE_GOLD_NEEDED:
+            return True
+        other_kind = Food if brain_type is WaterBrain else Water
+        return any(isinstance(item, other_kind) for item in self.player.inventory)
+
+    def _note_trader(self):
+        """When the player reaches a trader for the first time, say so in the log."""
+        terrain = self.game_map.get_terrain(*self.player.get_curr_location())
+        trader = terrain.trader
+        if trader is not None and trader not in self.visited_traders:
+            self.visited_traders.add(trader)
+            self.heading_to_trader = False
+            self.add_log("There is a trader here. Press t to trade.", "trade")
 
     def _collect(self):
         """Collect everything on the player's square and log what was found."""
