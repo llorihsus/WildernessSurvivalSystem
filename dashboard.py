@@ -32,6 +32,22 @@ TERRAIN_EMOJIS = {
 }
 PLAYER_EMOJI = "🚶"
 GOAL_EMOJI = "🏁"
+
+# Emoji shown before each item's name in the inventory. Each food has its
+# own; items not listed here, including every water item, use the emoji for
+# their type in ITEM_TYPE_EMOJIS. Like the map emojis, every one is a single
+# character two columns wide, so the panel's border stays straight.
+ITEM_EMOJIS = {
+    "Rabbit": "🐇",
+    "Mushrooms": "🍄",
+    "Cranberries": "🍒",
+    "Goat": "🐐",
+    "Cacti": "🌵",
+}
+ITEM_TYPE_EMOJIS = {
+    Water: "💧",
+    Food: "🍖",
+}
 GOAL_COLOR = "#b22222"  # red background for the goal square, shown even out of view
 
 # Squares the player has already walked on. The symbol must be two columns
@@ -208,7 +224,6 @@ class Dashboard:
         table.add_row("Costs", f"water {terrain.water_cost}, food {terrain.food_cost}, "
                                f"moves {terrain.movement_cost}")
         table.add_row("Vision", type(vision).__name__ if vision is not None else "-")
-        table.add_row("Here", ", ".join(item.name for item in terrain.resources) or "nothing left")
         table.add_row("Trader", "yes (press t)" if terrain.trader is not None else "no")
         table.add_row("Goal", self._describe_goal(game))
         table.add_row("Plan", self._describe_plan(game))
@@ -239,7 +254,7 @@ class Dashboard:
         else:
             body = Text()
             for number, (item, count) in enumerate(groups, start=1):
-                body.append(f"{number}. {item.name}")
+                body.append(f"{number}. {_item_emoji(item)} {item.name}")
                 if count > 1:
                     body.append(f" x{count}", style="bold")
                 body.append(f" ({_describe_bonus(item)}{' each' if count > 1 else ''})\n", style="dim")
@@ -316,6 +331,16 @@ def _bar(current: int, maximum: int, color: str, width: int = 10) -> Text:
     bar = Text("█" * filled, style=color)
     bar.append("░" * (width - filled), style="grey35")
     return bar
+
+
+def _item_emoji(item) -> str:
+    """The emoji for an item: its own from ITEM_EMOJIS, or one for its type."""
+    if item.name in ITEM_EMOJIS:
+        return ITEM_EMOJIS[item.name]
+    for item_type, emoji in ITEM_TYPE_EMOJIS.items():
+        if isinstance(item, item_type):
+            return emoji
+    return "  "  # keep names lined up for any other kind of item
 
 
 def _describe_bonus(item) -> str:
