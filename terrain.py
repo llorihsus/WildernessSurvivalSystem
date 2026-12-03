@@ -4,18 +4,21 @@ Mountain, and Desert. These classes represent the different types of terrain
 that make up the squares of the game map.
 """
 from item import Item, Food, Gold, Water
-from trader import Trader
+from trader import Trader, create_random_trader
 from vision import Vision, FarSightVision, KeenEyedVision, FocusedVision, CautiousVision
 import math
 import random
+
+# Chance that a square has a trader
+TRADER_CHANCE = 0.25
 
 class Terrain:
     """
     Base class for a single tile of terrain on the game map.
 
     Each terrain stores how much water, food, and movement it costs to enter,
-    holds a list of collectible resources, and has a 50% chance of having a
-    trader. The GameMap uses these costs to charge the player; the terrain
+    holds a list of collectible resources, and has a 25% chance of having a
+    trader (of a randomly chosen type). The GameMap uses these costs to charge the player; the terrain
     itself only stores them and prints descriptions.
 
     Each terrain also decides how far the player can see while standing on
@@ -42,8 +45,10 @@ class Terrain:
         self._movement_cost = movement_cost
         self._food_cost = food_cost
 
-        if (random.randint(0,1) == 0 ): # 50% chance of trader appearing on the terrain
-            self._trader = Trader()
+        # Traders are kept fairly rare so the game doesn't get too easy. The type is
+        # random, and the player can't tell the types apart.
+        if random.random() < TRADER_CHANCE:
+            self._trader = create_random_trader()
         else:
             self._trader = None
 

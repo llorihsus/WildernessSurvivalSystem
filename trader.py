@@ -4,14 +4,15 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, List, Optional
 
-from item import Item, Food, Water
+from item import Item, Food, Gold, Water
 
 
 # Everything that can change hands in a trade
 RESOURCES = ("gold", "water", "food")
 
-# What a trader sells. Gold is only ever paid to a trader, never received from one.
-TRADER_GOODS = ("water", "food")
+# What a trader sells. Traders deal in all three: the player can ask for gold, water,
+# or food, and pay with any of the others.
+TRADER_GOODS = ("gold", "water", "food")
 
 # Names of the Player properties the trader reads. Amounts are changed through
 # the matching Player method, e.g. "curr_gold" is changed with change_curr_gold().
@@ -103,9 +104,9 @@ class TraderState(Enum):
 
 class Trader:
     """
-    The standard trader. It has an unlimited supply of water and food, which
-    the player pays for with gold, water, food, or a mix (the trader never
-    gives out gold). It trades at fixed relative values (PRICES), but always
+    The standard trader. It has an unlimited supply of gold, water, and food,
+    which the player can ask for and pay for with any of the others, or a mix.
+    It trades at fixed relative values (PRICES), but always
     wants to come out slightly ahead so the player can't exploit it.
 
     Subclasses change its personality by overriding small hooks:
@@ -153,8 +154,8 @@ class Trader:
         self.rng = rng if rng is not None else random.Random()
 
         # The wares on offer, shown to the player. Supply is unlimited.
-        # Gold isn't here: the player pays with gold but can't buy it.
         self.inventory: List[Item] = [
+            Gold("Gold Coins", 1),
             Water("Water Flask", self.PRICES["water"], 1, True),
             Food("Trail Rations", self.PRICES["food"], 1, True),
         ]
@@ -212,7 +213,7 @@ class Trader:
         lines += [f"   - {item.name}" for item in self.inventory]
         lines.append("  Rough values: "
                      + ", ".join(f"1 {r} = {self.PRICES[r]}" for r in RESOURCES))
-        lines.append("  Tell me what water or food you want, and what gold, water, or food you'll pay.")
+        lines.append("  Tell me what gold, water, or food you want, and what you'll pay for it.")
         return "\n".join(lines)
 
     def show_items(self):

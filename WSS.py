@@ -20,6 +20,7 @@ import sys
 from rich.panel import Panel
 
 from map import GameMap
+from path import Path
 from player import Player
 from brain import FoodBrain, WaterBrain, BalancedBrain, choose_brain_type
 from dashboard import Dashboard
@@ -123,7 +124,7 @@ class Game:
             # Show the final state; it stays on screen after the game ends
             self.dashboard.show(self)
             if self.won:
-                self.console.print(f"[bold green]You reached the goal in {self.turn} turns. You survived![/]")
+                self.console.print(f"[bold green]You reached the east edge in {self.turn} turns. You survived![/]")
             elif not self.player.is_alive():
                 self.console.print(f"[bold red]You ran out of supplies on turn {self.turn}. Game over.[/]")
             if self.quit:
@@ -316,9 +317,10 @@ class Game:
         Decide the player's path for the next move.
 
         Pick the brain that fits what the player needs most right now. If
-        the goal square is in view, head straight for it, since reaching it
-        wins. Otherwise follow the brain's path, and if the brain has
-        nothing to head for, take one step toward the goal.
+        the east edge is in view, head for the closest square on it (fewest
+        moves, then lowest movement cost), since reaching any of them wins.
+        Otherwise follow the brain's path, and if the brain has nothing to
+        head for, take one step east.
         """
         brain_type = choose_brain_type(self.player)
         if type(self.player.brain) is not brain_type:
@@ -327,16 +329,37 @@ class Game:
 
         brain = self.player.brain
         vision = self.player.vision_scope
-        goal_x, goal_y = self.game_map.goal
+        goal_x = self.game_map.goal_x
 
-        path_to_goal = vision.path_to(goal_x, goal_y)
+        path_to_goal = self._path_to_east_edge(vision)
         if not path_to_goal.is_empty():
             if not self.goal_in_sight:
-                self.add_log("You can see the goal! Heading straight for it.", "brain")
+                self.add_log("You can see the east edge! Heading straight for it.", "brain")
                 self.goal_in_sight = True
             brain.path = path_to_goal
         elif brain.get_path().is_empty():
-            brain.path = vision.step_toward(goal_x, goal_y)
+            # Aiming at the player's own row means "just keep going east", taking
+            # the cheapest of the eastward steps
+            brain.path = vision.step_toward(goal_x, self.player.curr_y)
+
+    def _path_to_east_edge(self, vision):
+        """
+        The best path to any visible square on the east edge.
+
+        Returns:
+            The path with the fewest moves (then the lowest movement cost),
+            or an empty path if no east-edge square is in view.
+        """
+        best = None
+        for y in range(self.game_map.height):
+            if not vision.can_see(self.game_map.goal_x, y):
+                continue
+            path = vision.path_to(self.game_map.goal_x, y)
+            if path.is_empty():
+                continue
+            if best is None or (len(path.path), path.total_movement_cost) < (len(best.path), best.total_movement_cost):
+                best = path
+        return best if best is not None else Path()
 
     def _collect(self):
         """Collect everything on the player's square and log what was found."""
@@ -351,7 +374,7 @@ class Game:
             self.add_log(f"Found {gold_found} gold.", "found")
 
     def _check_game_over(self):
-        """End the game if the player died or reached the goal square."""
+        """End the game if the player died or reached the east edge."""
         if not self.player.is_alive():
             self.over = True
         elif self.game_map.is_goal(*self.player.get_curr_location()):

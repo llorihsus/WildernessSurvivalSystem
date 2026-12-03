@@ -68,8 +68,11 @@ MOVE_ARROWS = {
     Move.N: "↑",
     Move.S: "↓",
     Move.E: "→",
+    Move.W: "←",
     Move.NE: "↗",
     Move.SE: "↘",
+    Move.NW: "↖",
+    Move.SW: "↙",
 }
 
 
@@ -258,17 +261,10 @@ class Dashboard:
     # ------------------------------------------------------------------ #
     @staticmethod
     def _describe_goal(game: Game) -> str:
-        """How far the goal is from the player, such as '🏁 6 east, 2 north'."""
-        player_x, player_y = game.player.get_curr_location()
-        goal_x, goal_y = game.game_map.goal
-        parts = []
-        if goal_x > player_x:
-            parts.append(f"{goal_x - player_x} east")
-        if goal_y < player_y:
-            parts.append(f"{player_y - goal_y} north")
-        elif goal_y > player_y:
-            parts.append(f"{goal_y - player_y} south")
-        return f"{GOAL_EMOJI} " + (", ".join(parts) if parts else "here")
+        """How far the east edge is from the player, such as '🏁 6 east'."""
+        player_x, _ = game.player.get_curr_location()
+        columns_left = game.game_map.goal_x - player_x
+        return f"{GOAL_EMOJI} " + (f"{columns_left} east" if columns_left > 0 else "here")
 
     @staticmethod
     def _describe_plan(game: Game) -> str:
