@@ -15,7 +15,7 @@ You will be asked for a map width (4 to 20), a height (4 to 20), and a difficult
 
 Reading the dashboard:
 
-- **Map**: squares in the player's view have a background color for their terrain (yellow plains, orange desert, green forest, dark green swamp, blue mountain); squares out of view have none. The goal square is always red, and squares the player has already walked on show 👣 on grey.
+- **Map**: squares in the player's view have a background color for their terrain (yellow plains, orange desert, green forest, dark green swamp, blue mountain); squares out of view have none. The goal square is always red, traders in view show as 🏪, and squares the player has already walked on show 👣 on grey.
 - **This square**: the terrain, its costs, the player's vision, whether there is a trader, how far the goal is, and the brain's planned moves.
 - **Inventory**: each item has an emoji (💧 for every water item, and one per food, such as 🐇 for Rabbit), and identical items are counted, such as `River Water x2`. Type the item's number after pressing **u** to use one.
 
@@ -23,7 +23,7 @@ The game runs one step at a time:
 
 - **Enter**: the game picks a brain for what the player needs most, and the brain moves the player one square, or rests if the move costs more than the player has. Anything on the new square is collected.
 - **u**: eat or drink an item from the inventory.
-- **t**: trade with the trader on the player's square.
+- **t**: trade with the trader on the player's square (see Traders below).
 - **l**: show the full log, every turn since the start.
 - **r**: restart on a newly generated map with the same width, height, and difficulty (asks first).
 - **q**: quit.
@@ -98,7 +98,7 @@ The terrain also decides how far the player can see while standing on it:
 
 ### Traders
 
-Half of the squares have a trader, who sells water and food. The player pays with gold, water, food, or a mix; traders never give out gold. All traders look the same to the player, but each type has a different personality:
+Half of the squares have a trader, who sells water and food. The player pays with gold and/or food and water items from their inventory, where each item is worth its bonus (a Rabbit, +4 food, counts as 4 food); traders never give out gold. Each trader has a randomly chosen personality. All traders look the same to the player, but each type accepts, counters, and rejects offers differently:
 
 - **Trader**: asks for a small profit on every trade and makes a few counter-offers before giving up.
 - **GrumpyTrader**: wants a large margin, has little patience, and walks away from lowball offers.
@@ -106,6 +106,10 @@ Half of the squares have a trader, who sells water and food. The player pays wit
 - **FriendlyTrader**: very patient, and lowers its margin with each counter-offer.
 
 A trader who has made a deal, or who has lost patience, won't trade again for a few turns.
+
+Traders show on the map as 🏪 once they are in view. When water or food is running low and the player has at least 2 gold, or items of the other kind to swap, the player walks to a visible trader they haven't visited yet, and the log says when they arrive.
+
+To trade, press **t** on a trader's square and answer the questions: what you want (water or food) and how many, then what you will pay with: gold, or items from your inventory (pick an item and how many, and optionally add gold). Items of the kind you are asking for can't be used to pay. A gold offer can also be typed in one go at the first question, such as `3 gold for 4 water`. When a trader counters by asking for more, it asks for more gold first, then more of your items. The trader then accepts, makes a counter-offer (which you can accept, answer with a new offer, or walk away from), or rejects the offer. Goods you buy go into your inventory as 💧 Water Flasks and 🍖 Trail Rations, worth +1 each, to use whenever you like.
 
 ## Status
 
