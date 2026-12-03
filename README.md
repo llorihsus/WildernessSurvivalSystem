@@ -13,6 +13,12 @@ python WSS.py
 
 You will be asked for a map width (4 to 20), a height (4 to 20), and a difficulty (`easy`, `medium`, or `hard`). Width decides how long the crossing is, so it has the biggest effect on how hard the game is: small maps can be crossed on starting supplies alone, while wider maps need items and trading. The game then opens a dashboard showing the map, the player's stats and inventory, the current square, and a log of recent events. The squares the player can see are highlighted, the player is shown as 🚶, and the goal as 🏁.
 
+Reading the dashboard:
+
+- **Map**: squares in the player's view have a background color for their terrain (yellow plains, orange desert, green forest, dark green swamp, blue mountain); squares out of view have none. The goal square is always red, and squares the player has already walked on show 👣 on grey.
+- **This square**: the terrain, its costs, the player's vision, whether there is a trader, how far the goal is, and the brain's planned moves.
+- **Inventory**: each item has an emoji (💧 for every water item, and one per food, such as 🐇 for Rabbit), and identical items are counted, such as `River Water x2`. Type the item's number after pressing **u** to use one.
+
 The game runs one step at a time:
 
 - **Enter**: the game picks a brain for what the player needs most, and the brain moves the player one square, or rests if the move costs more than the player has. Anything on the new square is collected.
