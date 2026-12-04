@@ -85,8 +85,11 @@ MOVE_ARROWS = {
     Move.N: "↑",
     Move.S: "↓",
     Move.E: "→",
+    Move.W: "←",
     Move.NE: "↗",
     Move.SE: "↘",
+    Move.NW: "↖",
+    Move.SW: "↙",
 }
 
 

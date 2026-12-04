@@ -34,7 +34,7 @@ Before every move, water and food are measured as a share of their maximum, coun
 
 The player starts with full water and food, and their maximum grows with the map's width: 20 plus 0.5 per square of width on easy, 1 per square on medium, and 1.8 per square on hard. Hard gets the most because its terrain costs more and has fewer resources.
 
-The player starts on a random row of the first (west) column. The goal is a single square, marked 🏁, on a random row of the last (east) column. You win by reaching that square, and lose if you run out of strength, water, or food. When the goal comes into view, the player heads straight for it; otherwise, if the brain has nothing to head for, the player steps toward the goal.
+The player starts on a random row of the first (west) column. The goal is a single square, marked 🏁, on a random row of the last (east) column. You win by reaching that square, and lose if you run out of water or food. When the goal comes into view, the player heads straight for it; otherwise, if the brain has nothing to head for, the player steps toward the goal.
 
 The map uses these emojis:
 
@@ -59,7 +59,7 @@ The map uses these emojis:
 | [player.py](player.py) | `Player`: the player's stats, inventory, position, brain, vision, and trades. |
 | [brain.py](brain.py) | `Brain` and its subclasses `FoodBrain`, `WaterBrain`, `BalancedBrain`, which choose the player's path. |
 | [vision.py](vision.py) | `Vision` and its subclasses `FocusedVision`, `CautiousVision`, `KeenEyedVision`, `FarSightVision`, which decide what the player can see and find paths. |
-| [path.py](path.py) | `Path` and `Move`: a list of moves and their total costs. |
+| [path.py](path.py) | `Path` and `Move` (N, S, E, W, NE, SE, NW, SW): a list of moves and their total costs. |
 
 ## How it works
 
@@ -75,7 +75,7 @@ Harder difficulties produce more of the expensive terrain types:
 
 ### Terrain
 
-Entering a square costs water, food, and movement points. Staying in a square to rest costs half the water and food (rounded up, so always at least 1 of each), and gives back 2 movement points.
+Entering a square costs water, food, and movement points. Movement points are the player's strength: entering a square lowers strength by its movement cost, and resting gives back 2, never going above the maximum. A player with no strength left isn't dead, just too tired to enter a square until they rest. Staying in a square to rest costs half the water and food (rounded up, so always at least 1 of each).
 
 | Terrain  | Water | Food | Movement |
 |----------|-------|------|----------|
@@ -98,7 +98,7 @@ The terrain also decides how far the player can see while standing on it:
 
 ### Traders
 
-Half of the squares have a trader, who sells water and food. The player pays with gold and/or food and water items from their inventory, where each item is worth its bonus (a Rabbit, +4 food, counts as 4 food); traders never give out gold. Each trader has a randomly chosen personality. All traders look the same to the player, but each type accepts, counters, and rejects offers differently:
+About a quarter of the squares have a trader (kept fairly rare so the game isn't too easy), who sells water and food. The player pays with gold and/or food and water items from their inventory, where each item is worth its bonus (a Rabbit, +4 food, counts as 4 food); traders never give out gold. Each trader has a randomly chosen personality. All traders look the same to the player, but each type accepts, counters, and rejects offers differently:
 
 - **Trader**: asks for a small profit on every trade and makes a few counter-offers before giving up.
 - **GrumpyTrader**: wants a large margin, has little patience, and walks away from lowball offers.

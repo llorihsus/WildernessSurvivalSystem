@@ -19,15 +19,19 @@ class Player:
     """
     The traveller crossing the map.
 
-    Strength, water, and food are kept between 0 and their maximum, gold and
-    movement points never drop below 0, and the player is alive as long as
-    none of strength, water, or food has run out.
+    Strength, water, and food are kept between 0 and their maximum, and gold
+    never drops below 0. Movement points are the player's current strength:
+    spending movement points to enter a square lowers strength, and resting
+    gives it back (up to the maximum). The player is alive as long as neither
+    water nor food has run out; a player with no strength left is only
+    exhausted and has to rest.
     """
 
     def __init__(self, max_strength: int, max_water: int, max_food: int):
         """
-        Create a player with full strength, water, and food, no gold, and
-        movement points equal to their max strength.
+        Create a player with full strength, water, and food, and no gold.
+        Movement points are the player's current strength, so they start
+        at the max strength too.
 
         The brain and vision need the player to exist first, so they start
         as None. Set the brain with set_brain(); the vision is set by the
@@ -50,7 +54,6 @@ class Player:
         self.__curr_food = max_food
         self.__curr_gold = 0
 
-        self.__move_pts = max_strength
         self.__brain: Brain | None = None
         self.__vision_scope: Vision | None = None
 
@@ -98,8 +101,8 @@ class Player:
 
     @property
     def move_pts(self) -> int:
-        """The player's current movement points."""
-        return self.__move_pts
+        """The player's current movement points, which are their current strength."""
+        return self.__curr_strength
 
     @property
     def brain(self) -> Brain | None:
@@ -196,8 +199,13 @@ class Player:
         self.__curr_gold = _clamp(self.__curr_gold + amount)
 
     def change_move_pts(self, amount: int):
-        """Add to (or subtract from) movement points, which never drop below 0."""
-        self.__move_pts = _clamp(self.__move_pts + amount)
+        """
+        Add to (or subtract from) movement points, kept between 0 and max strength.
+
+        Movement points are the player's strength, so spending them lowers
+        strength and resting raises it.
+        """
+        self.change_curr_strength(amount)
 
     # class methods
 
@@ -237,8 +245,8 @@ class Player:
         return item
 
     def is_alive(self) -> bool:
-        """True while the player still has strength, water, and food."""
-        return self.__curr_strength > 0 and self.__curr_water > 0 and self.__curr_food > 0
+        """True while the player still has water and food."""
+        return self.__curr_water > 0 and self.__curr_food > 0
 
     def get_curr_location(self) -> tuple[int, int]:
         """The player's current (x, y) position on the map."""
@@ -288,7 +296,7 @@ class Player:
         return (f"Strength {self.__curr_strength}/{self.__max_strength}, "
                 f"Water {self.__curr_water}/{self.__max_water}, "
                 f"Food {self.__curr_food}/{self.__max_food}, "
-                f"Gold {self.__curr_gold}, Movement points {self.__move_pts}")
+                f"Gold {self.__curr_gold}, Movement points {self.move_pts}")
 
 
 def _clamp(value: int, maximum: int | None = None) -> int:
