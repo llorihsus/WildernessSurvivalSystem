@@ -25,10 +25,10 @@ if TYPE_CHECKING:
 # in some terminals, including VS Code's, which pushes the map out of line.
 TERRAIN_EMOJIS = {
     "plains": "🌾",
+    "forest": "🌲",
     "mountain": "🗻",
     "desert": "🐫",
     "swamp": "🐊",
-    "forest": "🌲",
 }
 PLAYER_EMOJI = "🚶"
 GOAL_EMOJI = "🏁"
@@ -109,7 +109,8 @@ class Dashboard:
     # Columns used by everything except the map squares: the map panel's
     # borders and padding (4), the gap between columns (1), and the side
     # panels (34).
-    EXTRA_COLUMNS = 39
+    LEGEND_WIDTH = 24
+    EXTRA_COLUMNS = 39 + 1 + LEGEND_WIDTH
     COLUMNS_PER_SQUARE = 4
 
     @classmethod
@@ -163,11 +164,13 @@ class Dashboard:
 
         left = Group(self._map_panel(game), self._square_panel(game))
         right = Group(self._player_panel(game), self._inventory_panel(game))
+        legend = self._legend_panel()
 
         columns = Table.grid(padding=(0, 1))
         columns.add_column()
         columns.add_column(min_width=34)
-        columns.add_row(left, right)
+        columns.add_column(min_width=self.LEGEND_WIDTH)
+        columns.add_row(left, right, legend)
 
         parts = [header, columns, self._log_panel(game)]
         if menu:
@@ -267,6 +270,23 @@ class Dashboard:
                 body.append(f" ({_describe_bonus(item)}{' each' if count > 1 else ''})\n", style="dim")
             body.rstrip()
         return Panel(body, title="Inventory (press u)", border_style="blue")
+
+    def _legend_panel(self) -> Panel:
+        """A key to the map symbols, drawn with the same colors as the map."""
+        table = Table.grid(padding=(0, 1))
+        table.add_column()  # swatch, 4 columns wide like a map square
+        table.add_column()  # label
+
+        for name, emoji in TERRAIN_EMOJIS.items():
+            table.add_row(Text(f" {emoji} ", style=f"on {TERRAIN_COLORS[name]}"),
+                          name.capitalize())
+
+        table.add_row(Text(f" {PLAYER_EMOJI} ", style=f"on {TERRAIN_COLORS['plains']}"), "You")
+        table.add_row(Text(f" {TRAIL_SYMBOL} ", style=TRAIL_STYLE), "Your trail")
+        table.add_row(Text(f" {TRADER_EMOJI} ", style=f"on {TERRAIN_COLORS['plains']}"), "Trader")
+        table.add_row(Text(f" {GOAL_EMOJI} ", style=f"on {GOAL_COLOR}"), "Goal")
+        table.add_row(Text("    "), Text("Dim = out of view", style="dim"))
+        return Panel(table, title="Legend", border_style="cyan")
 
     def _log_panel(self, game: Game) -> Panel:
         """The most recent things that happened."""
