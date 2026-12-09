@@ -211,24 +211,26 @@ class BalancedBrain(Brain):
     def get_path(self) -> Path:
         """
         Returns the path based on a balanced approach considering food, water,
-        gold, and movement points.
+        and gold.
+
+        Water and food are measured as a share of their maximum, counting what
+        the player is carrying in the inventory. If either is below
+        NEED_THRESHOLD, head for whichever is lower (water first on a tie).
+        Otherwise head for gold.
         """
         vision = self.vision
 
         # Updates vision based on player's current position
         vision.update_vision(*self.player_pos)
 
-        # Logic to determine the best path based on current needs
-        # This is a placeholder; actual thresholds is yet to be determined based on game design
-        if self.player.curr_strength < 5:
-            self.path = Path()  # No path if strength is too low
-        elif self.player.curr_food < 5:
-            self.path = vision.closest_food()
-        elif self.player.curr_water < 5:
+        water_share, food_share = supply_shares(self.player)
+
+        if min(water_share, food_share) >= NEED_THRESHOLD:
+            self.path = vision.closest_gold()
+        elif water_share <= food_share:
             self.path = vision.closest_water()
         else:
-            # Default to searching for gold if food and water are sufficient
-            self.path = vision.closest_gold()
+            self.path = vision.closest_food()
 
         return self.path
 
@@ -236,6 +238,25 @@ class BalancedBrain(Brain):
 # How low (as a share of the maximum) water or food has to be before the
 # player goes looking for it instead of exploring for gold
 NEED_THRESHOLD = 0.5
+
+
+def supply_shares(player: Player) -> tuple[float, float]:
+    """
+    Return the player's water and food as shares of their maximum, counting
+    what the player is carrying in the inventory.
+
+    Args:
+        player: The player to measure.
+
+    Returns:
+        (water_share, food_share)
+    """
+    carried_water = sum(item.bonus for item in player.inventory if isinstance(item, Water))
+    carried_food = sum(item.bonus for item in player.inventory if isinstance(item, Food))
+
+    water_share = (player.curr_water + carried_water) / player.max_water
+    food_share = (player.curr_food + carried_food) / player.max_food
+    return water_share, food_share
 
 # Will not be using in final implementation, but is an alternative logic 
 # flow for choosing brain type
@@ -254,11 +275,7 @@ def choose_brain_type(player: Player) -> type[Brain]:
     Returns:
         FoodBrain, WaterBrain, GreedyBrain, or BalancedBrain.
     """
-    carried_water = sum(item.bonus for item in player.inventory if isinstance(item, Water))
-    carried_food = sum(item.bonus for item in player.inventory if isinstance(item, Food))
-
-    water_share = (player.curr_water + carried_water) / player.max_water
-    food_share = (player.curr_food + carried_food) / player.max_food
+    water_share, food_share = supply_shares(player)
 
     if min(water_share, food_share) >= NEED_THRESHOLD:
         return BalancedBrain
