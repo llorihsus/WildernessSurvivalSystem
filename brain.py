@@ -197,6 +197,38 @@ class BalancedBrain(Brain):
             self.path = vision.closest_gold()
 
         return self.path
+    
+class GreedyBrain(Brain):
+    """
+    A brain that prioritizes in finding gold.
+    """
+
+    def __init__(self, player: Player):
+        super().__init__(player)
+
+    @override
+    def show_attributes(self) -> str:
+        """
+        Show the player's current attributes related to the GreedyBrain.
+        """
+        self.attributes["movement_points"] = self.player.move_pts
+        self.attributes["current_gold"] = self.player.curr_gold             # gold has no maximum
+
+        return f"BalancedBrain Attributes: \n{self.attributes}"
+
+    def get_path(self) -> Path:
+        """
+        Returns the path to the nearest gold source based on the brain's logic.
+        """
+        vision = self.vision
+
+        # Updates vision based on player's current position
+        vision.update_vision(*self.player_pos)
+
+        # obtains the path to the nearest terrain with water
+        self.path = vision.closest_gold()
+
+        return self.path
 
 
 # How low (as a share of the maximum) water or food has to be before the
