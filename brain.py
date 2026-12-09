@@ -1,4 +1,5 @@
 from __future__ import annotations
+import random
 from typing import TYPE_CHECKING, override
 
 from item import Food, Water
@@ -149,7 +150,40 @@ class WaterBrain(Brain):
         self.path = vision.closest_water()
 
         return self.path
+    
+    
+class GreedyBrain(Brain):
+    """
+    A brain that prioritizes in finding gold.
+    """
 
+    def __init__(self, player: Player):
+        super().__init__(player)
+
+    @override
+    def show_attributes(self) -> str:
+        """
+        Show the player's current attributes related to the GreedyBrain.
+        """
+        self.attributes["movement_points"] = self.player.move_pts
+        self.attributes["current_gold"] = self.player.curr_gold             # gold has no maximum
+
+        return f"BalancedBrain Attributes: \n{self.attributes}"
+
+    def get_path(self) -> Path:
+        """
+        Returns the path to the nearest gold source based on the brain's logic.
+        """
+        vision = self.vision
+
+        # Updates vision based on player's current position
+        vision.update_vision(*self.player_pos)
+
+        # obtains the path to the nearest terrain with water
+        self.path = vision.closest_gold()
+
+        return self.path
+    
 
 class BalancedBrain(Brain):
     """
@@ -197,45 +231,14 @@ class BalancedBrain(Brain):
             self.path = vision.closest_gold()
 
         return self.path
-    
-class GreedyBrain(Brain):
-    """
-    A brain that prioritizes in finding gold.
-    """
-
-    def __init__(self, player: Player):
-        super().__init__(player)
-
-    @override
-    def show_attributes(self) -> str:
-        """
-        Show the player's current attributes related to the GreedyBrain.
-        """
-        self.attributes["movement_points"] = self.player.move_pts
-        self.attributes["current_gold"] = self.player.curr_gold             # gold has no maximum
-
-        return f"BalancedBrain Attributes: \n{self.attributes}"
-
-    def get_path(self) -> Path:
-        """
-        Returns the path to the nearest gold source based on the brain's logic.
-        """
-        vision = self.vision
-
-        # Updates vision based on player's current position
-        vision.update_vision(*self.player_pos)
-
-        # obtains the path to the nearest terrain with water
-        self.path = vision.closest_gold()
-
-        return self.path
 
 
 # How low (as a share of the maximum) water or food has to be before the
 # player goes looking for it instead of exploring for gold
 NEED_THRESHOLD = 0.5
 
-
+# Will not be using in final implementation, but is an alternative logic 
+# flow for choosing brain type
 def choose_brain_type(player: Player) -> type[Brain]:
     """
     Pick the brain for the player's next move based on what they need most.
@@ -249,7 +252,7 @@ def choose_brain_type(player: Player) -> type[Brain]:
         player: The player about to move.
 
     Returns:
-        FoodBrain, WaterBrain, or BalancedBrain.
+        FoodBrain, WaterBrain, GreedyBrain, or BalancedBrain.
     """
     carried_water = sum(item.bonus for item in player.inventory if isinstance(item, Water))
     carried_food = sum(item.bonus for item in player.inventory if isinstance(item, Food))
@@ -260,3 +263,26 @@ def choose_brain_type(player: Player) -> type[Brain]:
     if min(water_share, food_share) >= NEED_THRESHOLD:
         return BalancedBrain
     return WaterBrain if water_share <= food_share else FoodBrain
+
+# Used in final implementation.
+def random_brain_type(player: Player, difficulty_level: str) -> type[Brain]:
+    """
+    Randomly pick one brain type for the entirety of the game. Based on
+    difficulty level.
+    """
+    
+    brain_types = [FoodBrain, WaterBrain, GreedyBrain, BalancedBrain]
+    
+    match difficulty_level:
+        case "easy":
+            weights = [0, 0, 0, 100]
+        case "medium":
+            weights = [25, 25, 25, 25]
+        case "hard":
+            weights = [30, 30, 30, 10]
+        case _:
+            print("Invalid difficulty level.")
+    
+    choice = random.choices(brain_types, weights=weights, k=1)[0]
+    
+    return choice

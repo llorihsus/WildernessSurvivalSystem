@@ -21,7 +21,7 @@ from rich.panel import Panel
 
 from map import GameMap
 from player import Player
-from brain import FoodBrain, WaterBrain, BalancedBrain, choose_brain_type
+from brain import FoodBrain, WaterBrain, GreedyBrain, BalancedBrain, random_brain_type, NEED_THRESHOLD
 from dashboard import Dashboard
 from trader import Trader, TradeStatus, TradeOffer, Bundle, parse_offer
 from item import Food, Water
@@ -66,6 +66,7 @@ TRADE_GOLD_NEEDED = 2
 BRAIN_REASONS = {
     WaterBrain: "water is running low",
     FoodBrain: "food is running low",
+    GreedyBrain: "look for gold",
     BalancedBrain: "supplies are fine, so look for gold",
 }
 
@@ -173,6 +174,10 @@ class Game:
 
     def start(self):
         """Place the player on the map and collect what is on the first square."""
+        brain_type = random_brain_type(self.player, get_difficulty())
+        self.player.set_brain(brain_type(self.player))
+        self.add_log(f"Using {brain_type.__name__} for this game.", "brain")
+        
         Trader.reset_clock()
         self._run_and_log(self.game_map.spawn_player, self.player)
         self.trail.add(self.player.get_curr_location())
@@ -448,16 +453,12 @@ class Game:
         """
         Decide the player's path for the next move.
 
-        Pick the brain that fits what the player needs most right now. If
-        the goal square is in view, head straight for it, since reaching it
+        If the goal square is in view, head straight for it, since reaching it
         wins. Otherwise follow the brain's path, and if the brain has
         nothing to head for, take one step toward the goal.
         """
-        brain_type = choose_brain_type(self.player)
-        if type(self.player.brain) is not brain_type:
-            self.player.set_brain(brain_type(self.player))
-            self.add_log(f"Switched to {brain_type.__name__}: {BRAIN_REASONS[brain_type]}.", "brain")
-
+        # removed brain switching logic here
+        
         brain = self.player.brain
         vision = self.player.vision_scope
         goal_x, goal_y = self.game_map.goal
@@ -485,11 +486,23 @@ class Game:
         to pay with: enough gold, or items of the other kind (food items to
         trade for water, or water items to trade for food).
         """
-        brain_type = choose_brain_type(self.player)
+        brain_type = type(self.player.brain)
         if brain_type not in (WaterBrain, FoodBrain):
+            return False
+        
+        # keeps trader behavior connected to selected brain
+        carried_water = sum(item.bonus for item in self.player.inventory if isinstance(item, Water))
+        carried_food = sum(item.bonus for item in self.player.inventory if isinstance(item, Food))
+        
+        water_share = (self.player.curr_water + carried_water) / self.player.max_water
+        food_share = (self.player.curr_food + carried_food) / self.player.max_food
+        
+        target_share = (water_share if brain_type is WaterBrain else food_share)
+        if target_share >= NEED_THRESHOLD:
             return False
         if self.player.curr_gold >= TRADE_GOLD_NEEDED:
             return True
+        
         other_kind = Food if brain_type is WaterBrain else Water
         return any(isinstance(item, other_kind) for item in self.player.inventory)
 
