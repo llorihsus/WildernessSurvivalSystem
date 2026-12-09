@@ -106,17 +106,27 @@ class Dashboard:
         """
         self.console = console if console is not None else Console()
 
-    # Columns used by everything except the map squares: the map panel's
-    # borders and padding (4), the gap between columns (1), and the side
-    # panels (34).
-    LEGEND_WIDTH = 24
-    EXTRA_COLUMNS = 39 + 1 + LEGEND_WIDTH
+    # The left column holds the map panel: its squares plus borders and
+    # padding (4). It is never narrower than the "This square" panel below
+    # the map (27). To its right are the gap (1), the player and inventory
+    # panels (34), another gap (1), and the legend panel.
+    # Each column has a fixed width, so the legend always gets its full width
     COLUMNS_PER_SQUARE = 4
+    MAP_BORDER_COLUMNS = 4
+    MIN_LEFT_COLUMNS = 27
+    PLAYER_WIDTH = 34
+    LEGEND_WIDTH = 26
+    RIGHT_COLUMNS = 1 + PLAYER_WIDTH + 1 + LEGEND_WIDTH
+
+    @classmethod
+    def left_width(cls, map_width: int) -> int:
+        """Width of the column holding the map and the "This square" panel."""
+        return max(cls.COLUMNS_PER_SQUARE * map_width + cls.MAP_BORDER_COLUMNS, cls.MIN_LEFT_COLUMNS)
 
     @classmethod
     def columns_needed(cls, map_width: int) -> int:
         """How many terminal columns the dashboard needs for a map this wide."""
-        return cls.COLUMNS_PER_SQUARE * map_width + cls.EXTRA_COLUMNS
+        return cls.left_width(map_width) + cls.RIGHT_COLUMNS
 
     def clear(self):
         """
@@ -167,9 +177,9 @@ class Dashboard:
         legend = self._legend_panel()
 
         columns = Table.grid(padding=(0, 1))
-        columns.add_column()
-        columns.add_column(min_width=34)
-        columns.add_column(min_width=self.LEGEND_WIDTH)
+        columns.add_column(width=self.left_width(game.game_map.width))
+        columns.add_column(width=self.PLAYER_WIDTH)
+        columns.add_column(width=self.LEGEND_WIDTH)
         columns.add_row(left, right, legend)
 
         parts = [header, columns, self._log_panel(game)]
@@ -285,7 +295,7 @@ class Dashboard:
         table.add_row(Text(f" {TRAIL_SYMBOL} ", style=TRAIL_STYLE), "Your trail")
         table.add_row(Text(f" {TRADER_EMOJI} ", style=f"on {TERRAIN_COLORS['plains']}"), "Trader")
         table.add_row(Text(f" {GOAL_EMOJI} ", style=f"on {GOAL_COLOR}"), "Goal")
-        table.add_row(Text("    "), Text("Dim = out of view", style="dim"))
+        table.add_row(Text("    "), Text("No color = unseen", style="dim"))
         return Panel(table, title="Legend", border_style="cyan")
 
     def _log_panel(self, game: Game) -> Panel:

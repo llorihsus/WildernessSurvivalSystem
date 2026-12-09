@@ -168,7 +168,7 @@ class GreedyBrain(Brain):
         self.attributes["movement_points"] = self.player.move_pts
         self.attributes["current_gold"] = self.player.curr_gold             # gold has no maximum
 
-        return f"BalancedBrain Attributes: \n{self.attributes}"
+        return f"GreedyBrain Attributes: \n{self.attributes}"
 
     def get_path(self) -> Path:
         """
@@ -179,7 +179,7 @@ class GreedyBrain(Brain):
         # Updates vision based on player's current position
         vision.update_vision(*self.player_pos)
 
-        # obtains the path to the nearest terrain with water
+        # obtains the path to the nearest terrain with gold
         self.path = vision.closest_gold()
 
         return self.path
@@ -265,10 +265,19 @@ def choose_brain_type(player: Player) -> type[Brain]:
     return WaterBrain if water_share <= food_share else FoodBrain
 
 # Used in final implementation.
-def random_brain_type(player: Player, difficulty_level: str) -> type[Brain]:
+def random_brain_type(difficulty_level: str) -> type[Brain]:
     """
     Randomly pick one brain type for the entirety of the game. Based on
     difficulty level.
+
+    Args:
+        difficulty_level: "easy", "medium", or "hard".
+
+    Returns:
+        FoodBrain, WaterBrain, GreedyBrain, or BalancedBrain.
+
+    Raises:
+        ValueError: If difficulty_level is not one of the three above.
     """
     
     brain_types = [FoodBrain, WaterBrain, GreedyBrain, BalancedBrain]
@@ -281,7 +290,7 @@ def random_brain_type(player: Player, difficulty_level: str) -> type[Brain]:
         case "hard":
             weights = [30, 30, 30, 10]
         case _:
-            print("Invalid difficulty level.")
+            raise ValueError(f"Invalid difficulty level: {difficulty_level!r}")
     
     choice = random.choices(brain_types, weights=weights, k=1)[0]
     

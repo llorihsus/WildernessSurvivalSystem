@@ -5,8 +5,8 @@ This file runs the game. It asks the user for the map size and difficulty,
 sets up the map and the player, and then plays one turn at a time with the
 Game class.
 
-Before every move the game picks the brain that fits what the player needs
-most, and that brain decides the move on the map. Between moves, the user
+At the start of each game, one brain is picked at random (weighted by
+difficulty) and it decides the player's moves for the whole game. Between moves, the user
 can eat or drink items from the inventory and trade with a trader on the
 player's square. The Dashboard (dashboard.py) redraws the screen after
 every action.
@@ -21,7 +21,7 @@ from rich.panel import Panel
 
 from map import GameMap
 from player import Player
-from brain import FoodBrain, WaterBrain, GreedyBrain, BalancedBrain, random_brain_type, NEED_THRESHOLD
+from brain import FoodBrain, WaterBrain, random_brain_type, NEED_THRESHOLD
 from dashboard import Dashboard
 from trader import Trader, TradeStatus, TradeOffer, Bundle, parse_offer
 from item import Food, Water
@@ -62,14 +62,6 @@ REPEATED_LINES = ("Water Cost:", "These are the items you can collect", "- ",
 # have at least this much gold, or items of the other kind, to pay with
 TRADE_GOLD_NEEDED = 2
 
-# Why the game picks each brain, shown in the log when it switches
-BRAIN_REASONS = {
-    WaterBrain: "water is running low",
-    FoodBrain: "food is running low",
-    GreedyBrain: "look for gold",
-    BalancedBrain: "supplies are fine, so look for gold",
-}
-
 
 class Game:
     """
@@ -83,8 +75,8 @@ class Game:
         """
         Args:
             game_map: The map to play on.
-            player: The player. The game gives them a brain before every
-                move, based on what they need most (see choose_brain_type).
+            player: The player. The game gives them a random brain when
+                the game starts (see random_brain_type).
             dashboard: Draws the screen. A new one is made if not given.
         """
         self.game_map = game_map
@@ -174,10 +166,10 @@ class Game:
 
     def start(self):
         """Place the player on the map and collect what is on the first square."""
-        brain_type = random_brain_type(self.player, get_difficulty())
+        brain_type = random_brain_type(self.game_map.difficulty)
         self.player.set_brain(brain_type(self.player))
         self.add_log(f"Using {brain_type.__name__} for this game.", "brain")
-        
+
         Trader.reset_clock()
         self._run_and_log(self.game_map.spawn_player, self.player)
         self.trail.add(self.player.get_curr_location())
@@ -195,7 +187,7 @@ class Game:
         moves forward.
         """
         self.turn += 1
-        self._plan()  # may switch to a different brain
+        self._plan()  # update the path for what is in view now
         brain = self.player.brain
 
         if brain.path.is_empty():
@@ -457,8 +449,6 @@ class Game:
         wins. Otherwise follow the brain's path, and if the brain has
         nothing to head for, take one step toward the goal.
         """
-        # removed brain switching logic here
-        
         brain = self.player.brain
         vision = self.player.vision_scope
         goal_x, goal_y = self.game_map.goal
